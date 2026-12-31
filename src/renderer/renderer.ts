@@ -1,5 +1,12 @@
 import { injectSkydiveSei } from './sei.js';
-import type { DisplaySourceInfo, LogEntry, PhoneHubStatus, SessionState } from './env.js';
+import type {
+  ConnectedDevice,
+  DisplaySourceInfo,
+  LogEntry,
+  NaviSkillInfo,
+  PhoneHubStatus,
+  SessionState,
+} from './env.js';
 
 interface EncodedVideoChunkLike {
   data: ArrayBuffer;
@@ -46,6 +53,15 @@ const hubQr = $<HTMLImageElement>('hubQr');
 const hubUrl = $('hubUrl');
 const hubPin = $('hubPin');
 const hubPhones = $('hubPhones');
+const hubDevices = $('hubDevices');
+const btnCopyUrl = $<HTMLButtonElement>('btnCopyUrl');
+const btnCopyPin = $<HTMLButtonElement>('btnCopyPin');
+const btnCopyTunnel = $<HTMLButtonElement>('btnCopyTunnel');
+const skillCount = $('skillCount');
+const skillTrigger = $<HTMLInputElement>('skillTrigger');
+const skillSteps = $<HTMLTextAreaElement>('skillSteps');
+const btnSaveSkill = $<HTMLButtonElement>('btnSaveSkill');
+const skillList = $('skillList');
 const followUpInput = $<HTMLInputElement>('followUpInput');
 const btnSendFollowUp = $<HTMLButtonElement>('btnSendFollowUp');
 const logList = $('logList');
@@ -198,12 +214,61 @@ function updateHubUi(status: PhoneHubStatus): void {
     if (status.qrDataUrl) hubQr.src = status.qrDataUrl;
     hubUrl.textContent = status.url ?? '—';
     hubPin.textContent = status.pin ?? '------';
-    hubPhones.textContent = `${status.connectedPhones} phone(s) connected`;
-    phoneBadge.textContent = status.connectedPhones > 0 ? `Phone (${status.connectedPhones})` : 'Phone ready';
-    phoneBadge.className = status.connectedPhones > 0 ? 'badge ok' : 'badge';
+    renderDevices(status.devices ?? []);
   } else {
+    renderDevices([]);
     phoneBadge.textContent = 'Phone off';
     phoneBadge.className = 'badge';
+  }
+}
+
+function renderDevices(devices: ConnectedDevice[]): void {
+  hubPhones.textContent = `${devices.length} phone(s) connected`;
+  hubDevices.innerHTML = '';
+  for (const d of devices) {
+    const chip = document.createElement('span');
+    chip.className = 'device-chip';
+    chip.textContent = d.name;
+    hubDevices.append(chip);
+  }
+  if (hubRunning) {
+    phoneBadge.textContent = devices.length > 0 ? `Phone (${devices.length})` : 'Phone ready';
+    phoneBadge.className = devices.length > 0 ? 'badge ok' : 'badge';
+  }
+}
+
+function renderSkills(skills: NaviSkillInfo[]): void {
+  skillCount.textContent = `${skills.length} task(s)`;
+  skillList.innerHTML = '';
+  for (const skill of skills) {
+    const row = document.createElement('div');
+    row.className = 'skill-item';
+
+    const meta = document.createElement('div');
+    meta.className = 'meta';
+    const trig = document.createElement('div');
+    trig.className = 'trigger';
+    trig.textContent = `"${skill.trigger}"`;
+    const steps = document.createElement('div');
+    steps.className = 'steps';
+    steps.textContent = skill.steps.join(' → ');
+    meta.append(trig, steps);
+
+    const actions = document.createElement('div');
+    actions.className = 'skill-actions';
+    const runBtn = document.createElement('button');
+    runBtn.className = 'btn primary small';
+    runBtn.textContent = 'Run';
+    runBtn.addEventListener('click', () => void api.runSkill(skill.trigger));
+    const delBtn = document.createElement('button');
+    delBtn.className = 'btn ghost small';
+    delBtn.textContent = '✕';
+    delBtn.title = 'Delete trained task';
+    delBtn.addEventListener('click', () => void api.deleteSkill(skill.id));
+    actions.append(runBtn, delBtn);
+
+    row.append(meta, actions);
+    skillList.append(row);
   }
 }
 
@@ -555,6 +620,41 @@ btnRotateHub.addEventListener('click', async () => {
   updateHubUi(await api.rotateHubPairing());
 });
 
+async function copyText(text: string, label: string): Promise<void> {
+  if (!text || text === '—' || text === '------') return;
+  try {
+    await navigator.clipboard.writeText(text);
+    api.log('info', `Copied ${label}`, text);
+  } catch {
+    api.log('warn', `Could not copy ${label}`);
+  }
+}
+
+btnCopyUrl.addEventListener('click', () => void copyText(hubUrl.textContent ?? '', 'Hub URL'));
+btnCopyPin.addEventListener('click', () => void copyText(hubPin.textContent ?? '', 'Pairing PIN'));
+btnCopyTunnel.addEventListener('click', () =>
+  void copyText('cloudflared tunnel --url http://localhost:3780', 'tunnel command'),
+);
+
+btnSaveSkill.addEventListener('click', async () => {
+  const trigger = skillTrigger.value.trim();
+  const steps = skillSteps.value
+    .split(/\r?\n/)
+    .map((s) => s.trim())
+    .filter(Boolean);
+  if (!trigger || steps.length === 0) {
+    api.log('warn', 'Enter a trigger phrase and at least one step.');
+    return;
+  }
+  try {
+    await api.saveSkill({ trigger, steps });
+    skillTrigger.value = '';
+    skillSteps.value = '';
+  } catch (err) {
+    api.log('error', 'Could not save task', err instanceof Error ? err.message : String(err));
+  }
+});
+
 async function submitFollowUp(): Promise<void> {
   const text = followUpInput.value.trim();
   if (!text) return;
@@ -602,13 +702,8 @@ api.onVoiceStatus(({ status }) => {
     headerOrb.classList.toggle('active', status === 'listening' || sessionState === 'active');
   }
 });
-api.onPhoneCount((count) => {
-  hubPhones.textContent = `${count} phone(s) connected`;
-  if (hubRunning) {
-    phoneBadge.textContent = count > 0 ? `Phone (${count})` : 'Phone ready';
-    phoneBadge.className = count > 0 ? 'badge ok' : 'badge';
-  }
-});
+api.onDevicesChanged(renderDevices);
+api.onSkillsChanged(renderSkills);
 api.onOverlayToggleMute(() => {
   muted = !muted;
   updateMuteUi();
@@ -622,5 +717,6 @@ void (async () => {
   await refreshSources();
   updateControlUi(await api.getControlEnabled());
   updateHubUi(await api.getHubStatus());
+  renderSkills(await api.listSkills());
   setState('idle');
 })();

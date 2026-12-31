@@ -105,15 +105,34 @@
           <div id="hubActive" class="hub-active" hidden>
             <img id="hubQr" alt="Scan with phone to pair Navi" />
             <div class="hub-info">
-              <div class="hub-url" id="hubUrl">—</div>
+              <div class="copy-row">
+                <span class="hub-url" id="hubUrl">—</span>
+                <button class="btn ghost small" id="btnCopyUrl">Copy URL</button>
+              </div>
               <div class="hub-pin-row">
                 <span class="muted">PIN:</span>
                 <strong id="hubPin" class="hub-pin">------</strong>
+                <button class="btn ghost small" id="btnCopyPin">Copy PIN</button>
+                <button class="btn ghost small" id="btnCopyTunnel" title="Copy HTTPS tunnel command for Vercel/remote phone access">Copy Tunnel</button>
               </div>
               <div class="muted" id="hubPhones">0 phones connected</div>
-              <p class="hub-tip">Use <strong>http://</strong> (not https) on the same Wi-Fi. If unreachable, turn off mobile data or check router AP isolation.</p>
+              <div class="device-list" id="hubDevices"></div>
+              <p class="hub-tip">Use <strong>http://</strong> on same Wi-Fi, or run the copied <code>cloudflared</code> command and paste the <strong>https://</strong> URL into your Vercel mobile app.</p>
             </div>
           </div>
+        </div>
+
+        <div class="subpanel skills-panel">
+          <div class="section-head">
+            <h2>Train Navi (Custom Tasks)</h2>
+            <span class="muted" id="skillCount">0 tasks</span>
+          </div>
+          <div class="skill-form">
+            <input id="skillTrigger" type="text" placeholder='Voice phrase (e.g. "morning work")' />
+            <textarea id="skillSteps" rows="2" placeholder="One step per line (e.g. open vscode&#10;open github&#10;timer 25m)"></textarea>
+            <button class="btn primary small" id="btnSaveSkill">Teach Navi</button>
+          </div>
+          <div class="skill-list" id="skillList"></div>
         </div>
 
         <div class="subpanel feed">

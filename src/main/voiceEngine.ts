@@ -60,6 +60,7 @@ try {
   $cmdGrammar.Weight = 1.0
   $cmdGrammar.Priority = 10
   $engine.LoadGrammar($cmdGrammar)
+  $customGrammar = $null
 
   $dictation = New-Object System.Speech.Recognition.DictationGrammar
   $dictation.Name = 'Dictation'
@@ -142,6 +143,25 @@ try {
           $synth.SpeakAsyncCancelAll()
           $isSpeaking = $false
         }
+        'phrases' {
+          if ($null -ne $customGrammar) {
+            try { $engine.UnloadGrammar($customGrammar) } catch {}
+            $customGrammar = $null
+          }
+          $customList = @($cmd.phrases | Where-Object { $_ -and $_.ToString().Trim().Length -gt 0 })
+          if ($customList.Count -gt 0) {
+            $ch = New-Object System.Speech.Recognition.Choices
+            foreach ($cp in $customList) { $ch.Add($cp.ToString()) }
+            $cb = New-Object System.Speech.Recognition.GrammarBuilder
+            $cb.Culture = $recInfo.Culture
+            $cb.Append($ch)
+            $customGrammar = New-Object System.Speech.Recognition.Grammar($cb)
+            $customGrammar.Name = 'NaviCommands'
+            $customGrammar.Weight = 1.0
+            $customGrammar.Priority = 12
+            $engine.LoadGrammar($customGrammar)
+          }
+        }
       }
     } catch {
       $err = @{ type = 'error'; message = $_.Exception.Message } | ConvertTo-Json -Compress
@@ -166,6 +186,7 @@ export class WindowsVoiceEngine {
   private buf = '';
   private listening = false;
   private speakEnabled = true;
+  private customPhrases: string[] = [];
 
   constructor(private readonly callbacks: VoiceCallbacks) {}
 
@@ -227,6 +248,9 @@ export class WindowsVoiceEngine {
               message?: string;
             };
             if (msg.type === 'ready') {
+              if (this.customPhrases.length > 0) {
+                this.send({ op: 'phrases', phrases: this.customPhrases });
+              }
               done(true);
             } else if (msg.type === 'status') {
               this.listening = msg.state === 'listening';
@@ -279,6 +303,13 @@ export class WindowsVoiceEngine {
     }
     this.send({ op: 'stop' });
     this.listening = false;
+  }
+
+  setCustomPhrases(phrases: string[]): void {
+    this.customPhrases = phrases.map((p) => p.trim()).filter(Boolean).slice(0, 100);
+    if (this.proc) {
+      this.send({ op: 'phrases', phrases: this.customPhrases });
+    }
   }
 
   async speak(text: string): Promise<void> {

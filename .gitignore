@@ -3,5 +3,6 @@ dist/
 *.log
 account.bin
 navi-notes.json
+navi-skills.json
 .env
 .env.*

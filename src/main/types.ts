@@ -90,18 +90,33 @@ export interface ProtocolCommandEvent {
   reason?: string;
 }
 
+export interface NaviSkillInfo {
+  id: string;
+  trigger: string;
+  steps: string[];
+  description?: string;
+}
+
+export interface ConnectedDevice {
+  id: string;
+  name: string;
+  connectedAt: number;
+}
+
 export interface PhoneHubStatus {
   running: boolean;
   port: number;
   url: string | null;
+  allUrls: string[];
   pairUrl: string | null;
   pin: string | null;
   qrDataUrl: string | null;
   connectedPhones: number;
+  devices: ConnectedDevice[];
   addresses: string[];
 }
 
-export type RemoteAction = 'start' | 'stop' | 'mute' | 'unmute' | 'control_on' | 'control_off';
+export type RemoteAction = 'start' | 'stop' | 'mute' | 'unmute' | 'control_on' | 'control_off' | 'refresh_preview';
 
 export interface RemoteCommandPayload {
   source: 'phone' | 'desktop';

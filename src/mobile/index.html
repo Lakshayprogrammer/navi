@@ -31,6 +31,7 @@
       <section class="card preview-card" id="previewCard" hidden>
         <img id="previewImg" alt="Desktop screen preview" hidden />
         <div id="previewEmpty" class="preview-empty">Waiting for desktop preview…</div>
+        <button class="btn ghost small preview-refresh" id="btnRefreshScreen">Refresh Screen</button>
       </section>
 
       <section class="card" id="desktopControlsCard" hidden>
@@ -40,6 +41,11 @@
           <button class="btn" id="btnToggleCtrl">Enable Ctrl</button>
           <button class="btn danger" id="btnStop">Stop</button>
         </div>
+      </section>
+
+      <section class="card" id="skillsCard" hidden>
+        <h2>Trained Desktop Tasks</h2>
+        <div class="chips" id="skillChips"></div>
       </section>
 
       <section class="card">

@@ -74,14 +74,29 @@ export interface SignalingAnswer {
   sdp: string;
 }
 
+export interface NaviSkillInfo {
+  id: string;
+  trigger: string;
+  steps: string[];
+  description?: string;
+}
+
+export interface ConnectedDevice {
+  id: string;
+  name: string;
+  connectedAt: number;
+}
+
 export interface PhoneHubStatus {
   running: boolean;
   port: number;
   url: string | null;
+  allUrls: string[];
   pairUrl: string | null;
   pin: string | null;
   qrDataUrl: string | null;
   connectedPhones: number;
+  devices: ConnectedDevice[];
   addresses: string[];
 }
 
@@ -98,6 +113,10 @@ export interface NaviApi {
   stopHub: () => Promise<PhoneHubStatus>;
   rotateHubPairing: () => Promise<PhoneHubStatus>;
   pushPreview: (dataUrl: string) => void;
+  listSkills: () => Promise<NaviSkillInfo[]>;
+  saveSkill: (payload: { trigger: string; steps: string[]; description?: string }) => Promise<NaviSkillInfo>;
+  deleteSkill: (id: string) => Promise<boolean>;
+  runSkill: (trigger: string) => Promise<{ ok: boolean; message: string }>;
   getMode: () => Promise<'local' | 'skydive'>;
   setMode: (mode: 'local' | 'skydive') => Promise<'local' | 'skydive'>;
   startLocal: (req: { sourceId: string; task?: string; muted?: boolean }) => Promise<void>;
@@ -128,7 +147,8 @@ export interface NaviApi {
   onRemoteStart: (cb: (task: string) => void) => () => void;
   onSetMuted: (cb: (muted: boolean) => void) => () => void;
   onVoiceStatus: (cb: (info: { status: 'idle' | 'listening' | 'error'; detail?: string }) => void) => () => void;
-  onPhoneCount: (cb: (count: number) => void) => () => void;
+  onDevicesChanged: (cb: (devices: ConnectedDevice[]) => void) => () => void;
+  onSkillsChanged: (cb: (skills: NaviSkillInfo[]) => void) => () => void;
   onOverlayState: (cb: (state: OverlayState) => void) => () => void;
   onOverlayInk: (cb: (payload: { ink: InkPayload; frameWidth: number; frameHeight: number }) => void) => () => void;
   onOverlayCursor: (cb: (payload: CursorPayload) => void) => () => void;

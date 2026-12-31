@@ -3,12 +3,12 @@ import path from 'node:path';
 import test from 'node:test';
 import WebSocket from 'ws';
 import { NaviHub } from '../main/naviHub';
-import type { RemoteCommandPayload } from '../main/types';
+import type { ConnectedDevice, RemoteCommandPayload } from '../main/types';
 
 test('NaviHub enforces PIN/token auth, serves PWA, blocks traversal, and syncs commands over WS', async () => {
   const mobileDir = path.resolve(__dirname, '..', 'mobile');
   const received: RemoteCommandPayload[] = [];
-  let phoneCount = 0;
+  let connectedDevices: ConnectedDevice[] = [];
 
   const hub = new NaviHub(
     mobileDir,
@@ -19,14 +19,15 @@ test('NaviHub enforces PIN/token auth, serves PWA, blocks traversal, and syncs c
         controlEnabled: false,
         signedIn: true,
         previewDataUrl: null,
+        skills: [{ id: 's1', trigger: 'work mode', steps: ['open github', 'open gmail'] }],
         logs: [],
       }),
       onRemoteCommand: async (cmd) => {
         received.push(cmd);
         return { ok: true, message: 'Executed' };
       },
-      onPhoneCountChanged: (n) => {
-        phoneCount = n;
+      onDevicesChanged: (devices) => {
+        connectedDevices = devices;
       },
       onLog: () => {},
     },
@@ -97,6 +98,7 @@ test('NaviHub enforces PIN/token auth, serves PWA, blocks traversal, and syncs c
         const msg = JSON.parse(data.toString('utf8')) as Record<string, unknown>;
         msgs.push(msg);
         if (msg.type === 'snapshot') {
+          ws.send(JSON.stringify({ type: 'hello', name: 'Test Pixel' }));
           ws.send(JSON.stringify({ type: 'command', id: 'c1', text: 'Summarize my open doc' }));
         } else if (msg.type === 'ack') {
           resolve();
@@ -105,7 +107,8 @@ test('NaviHub enforces PIN/token auth, serves PWA, blocks traversal, and syncs c
       ws.on('error', reject);
     });
 
-    assert.equal(phoneCount, 1);
+    assert.equal(connectedDevices.length, 1);
+    assert.equal(connectedDevices[0].name, 'Test Pixel');
     assert.equal(received.length, 1);
     assert.equal(received[0].source, 'phone');
     assert.equal(received[0].text, 'Summarize my open doc');

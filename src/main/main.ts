@@ -15,6 +15,7 @@ import { DesktopAdapter } from './desktopAdapter';
 import { LocalAssistant } from './localAssistant';
 import { NaviHub } from './naviHub';
 import { postSkydiveOffer, SignalingError } from './signaling';
+import { SkillStore } from './skillStore';
 import { WindowsVoiceEngine } from './voiceEngine';
 import type {
   CursorPayload,
@@ -57,10 +58,29 @@ let protocolHost: ProtocolHostInstance | null = null;
 let protocolHostCtorPromise: Promise<ProtocolHostCtor> | null = null;
 let authManager: AuthManager;
 let desktopAdapter: DesktopAdapter;
+let skillStore: SkillStore;
 let localAssistant: LocalAssistant;
 let voiceEngine: WindowsVoiceEngine;
 let naviHub: NaviHub;
 let assistantMode: 'local' | 'skydive' = 'local';
+
+function syncSkillsEverywhere(): void {
+  const list = skillStore.list();
+  voiceEngine?.setCustomPhrases(skillStore.triggers());
+  naviHub?.broadcast({ type: 'skills', data: list });
+  mainWindow?.webContents.send('event:skills', list);
+}
+
+async function refreshDesktopPreview(): Promise<void> {
+  const sources = await desktopCapturer.getSources({
+    types: ['screen'],
+    thumbnailSize: { width: 640, height: 360 },
+  });
+  if (sources[0]) {
+    latestPreviewDataUrl = sources[0].thumbnail.toDataURL();
+    naviHub?.broadcast({ type: 'preview', dataUrl: latestPreviewDataUrl });
+  }
+}
 
 let logSeq = 0;
 const recentLogs: LogEntry[] = [];
@@ -159,6 +179,9 @@ async function handleRemoteCommand(cmd: RemoteCommandPayload): Promise<{ ok: boo
         pushOverlayState({ controlEnabled: false });
         broadcastHubState();
         return { ok: true, message: 'Read-only mode active' };
+      case 'refresh_preview':
+        await refreshDesktopPreview();
+        return { ok: true, message: 'Preview refreshed' };
     }
   }
 
@@ -353,6 +376,29 @@ function registerIpc(): void {
   });
   ipcMain.handle('mode:get', () => assistantMode);
 
+  // Train Navi (custom multi-step tasks)
+  ipcMain.handle('skills:list', () => skillStore.list());
+  ipcMain.handle(
+    'skills:save',
+    (_event, payload: { trigger: string; steps: string[]; description?: string }) => {
+      const saved = skillStore.upsert(payload.trigger, payload.steps, payload.description);
+      syncSkillsEverywhere();
+      emitLog('info', `Trained task "${saved.trigger}"`, saved.steps.join(' → '));
+      return saved;
+    },
+  );
+  ipcMain.handle('skills:delete', (_event, id: string) => {
+    const ok = skillStore.removeById(id);
+    if (ok) {
+      syncSkillsEverywhere();
+      emitLog('info', 'Removed trained task');
+    }
+    return ok;
+  });
+  ipcMain.handle('skills:run', (_event, trigger: string) => {
+    return localAssistant.run(trigger, 'desktop');
+  });
+
   // Follow-up command from desktop
   ipcMain.handle('command:send', async (_event, text: string) => {
     return handleRemoteCommand({ source: 'desktop', text: String(text ?? '').trim() });
@@ -541,6 +587,8 @@ app.whenReady().then(() => {
     },
   });
 
+  skillStore = new SkillStore(path.join(app.getPath('userData'), 'navi-skills.json'));
+
   voiceEngine = new WindowsVoiceEngine({
     onStatus: (status, detail) => {
       mainWindow?.webContents.send('event:voiceStatus', { status, detail });
@@ -554,29 +602,23 @@ app.whenReady().then(() => {
       void localAssistant.run(text, 'desktop');
     },
   });
+  voiceEngine.setCustomPhrases(skillStore.triggers());
 
   localAssistant = new LocalAssistant({
     notesPath: path.join(app.getPath('userData'), 'navi-notes.json'),
+    skillStore,
     openExternal: (url) => shell.openExternal(url),
     openPath: (targetPath) => shell.openPath(targetPath),
-    refreshPreview: async () => {
-      const sources = await desktopCapturer.getSources({
-        types: ['screen'],
-        thumbnailSize: { width: 640, height: 360 },
-      });
-      if (sources[0]) {
-        latestPreviewDataUrl = sources[0].thumbnail.toDataURL();
-        naviHub?.broadcast({ type: 'preview', dataUrl: latestPreviewDataUrl });
-      }
-    },
+    refreshPreview: refreshDesktopPreview,
     dispatchDesktop: (method, params) => desktopAdapter.dispatch(method, params),
     onLabel: (text) => pushOverlayState({ label: text, labelTs: Date.now() }),
     onReply: (text) => {
       void voiceEngine?.speak(text);
     },
+    onSkillsChanged: syncSkillsEverywhere,
     onLog: emitLog,
     getStatusSummary: () =>
-      `Mode: ${assistantMode} | State: ${sessionState} | Voice: ${voiceEngine.isListening() ? 'LISTENING' : 'OFF'} | Control: ${desktopAdapter.isControlEnabled() ? 'ON' : 'READ-ONLY'}`,
+      `Mode: ${assistantMode} | State: ${sessionState} | Voice: ${voiceEngine.isListening() ? 'LISTENING' : 'OFF'} | Tasks: ${skillStore.list().length} | Control: ${desktopAdapter.isControlEnabled() ? 'ON' : 'READ-ONLY'}`,
   });
 
   naviHub = new NaviHub(path.join(__dirname, '..', 'mobile'), {
@@ -586,11 +628,12 @@ app.whenReady().then(() => {
       controlEnabled: desktopAdapter.isControlEnabled(),
       signedIn: authManager.getStatus().signedIn,
       previewDataUrl: latestPreviewDataUrl,
+      skills: skillStore.list(),
       logs: recentLogs.slice(-80),
     }),
     onRemoteCommand: handleRemoteCommand,
-    onPhoneCountChanged: (count) => {
-      mainWindow?.webContents.send('event:phoneCount', count);
+    onDevicesChanged: (devices) => {
+      mainWindow?.webContents.send('event:devices', devices);
     },
     onLog: emitLog,
   });

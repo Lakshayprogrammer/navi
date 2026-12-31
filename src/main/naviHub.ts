@@ -5,7 +5,15 @@ import os from 'node:os';
 import path from 'node:path';
 import QRCode from 'qrcode';
 import { WebSocket, WebSocketServer } from 'ws';
-import type { LogEntry, PhoneHubStatus, RemoteAction, RemoteCommandPayload, SessionState } from './types';
+import type {
+  ConnectedDevice,
+  LogEntry,
+  NaviSkillInfo,
+  PhoneHubStatus,
+  RemoteAction,
+  RemoteCommandPayload,
+  SessionState,
+} from './types';
 
 export interface HubSnapshot {
   sessionState: SessionState;
@@ -13,13 +21,14 @@ export interface HubSnapshot {
   controlEnabled: boolean;
   signedIn: boolean;
   previewDataUrl: string | null;
+  skills: NaviSkillInfo[];
   logs: LogEntry[];
 }
 
 export interface NaviHubCallbacks {
   getSnapshot: () => HubSnapshot;
   onRemoteCommand: (cmd: RemoteCommandPayload) => Promise<{ ok: boolean; message?: string }>;
-  onPhoneCountChanged: (count: number) => void;
+  onDevicesChanged: (devices: ConnectedDevice[]) => void;
   onLog: (level: LogEntry['level'], title: string, detail?: string) => void;
 }
 
@@ -39,7 +48,33 @@ const VALID_ACTIONS = new Set<RemoteAction>([
   'unmute',
   'control_on',
   'control_off',
+  'refresh_preview',
 ]);
+
+function detectDeviceLabel(userAgent: string): string {
+  const ua = userAgent.toLowerCase();
+  const osName = ua.includes('iphone')
+    ? 'iPhone'
+    : ua.includes('ipad')
+      ? 'iPad'
+      : ua.includes('android')
+        ? 'Android'
+        : ua.includes('windows')
+          ? 'Windows'
+          : ua.includes('mac os')
+            ? 'Mac'
+            : 'Device';
+  const browser = ua.includes('edg/')
+    ? 'Edge'
+    : ua.includes('chrome/') && !ua.includes('edg/')
+      ? 'Chrome'
+      : ua.includes('safari/') && !ua.includes('chrome/')
+        ? 'Safari'
+        : ua.includes('firefox/')
+          ? 'Firefox'
+          : 'Browser';
+  return `${osName} ${browser}`;
+}
 
 const MAX_BODY_BYTES = 64 * 1024;
 const MAX_PIN_ATTEMPTS = 5;
@@ -117,7 +152,7 @@ export class NaviHub {
   private addresses: string[] = [];
   private failedPinAttempts = 0;
   private pinLockedUntil = 0;
-  private readonly clients = new Set<WebSocket>();
+  private readonly clients = new Map<WebSocket, ConnectedDevice>();
 
   constructor(
     private readonly mobileDir: string,
@@ -153,15 +188,18 @@ export class NaviHub {
         running: false,
         port: this.port,
         url: null,
+        allUrls: [],
         pairUrl: null,
         pin: null,
         qrDataUrl: null,
         connectedPhones: 0,
+        devices: [],
         addresses: [],
       };
     }
     const primaryIp = this.addresses[0] ?? '127.0.0.1';
     const url = `http://${primaryIp}:${this.port}`;
+    const allUrls = this.addresses.map((ip) => `http://${ip}:${this.port}`);
     const pairUrl = `${url}/#pair=${this.token}`;
     if (!this.qrDataUrl) {
       this.qrDataUrl = await QRCode.toDataURL(pairUrl, {
@@ -170,14 +208,17 @@ export class NaviHub {
         color: { dark: '#0b0c10', light: '#eef1f7' },
       });
     }
+    const devices = Array.from(this.clients.values());
     return {
       running: true,
       port: this.port,
       url,
+      allUrls,
       pairUrl,
       pin: this.pin,
       qrDataUrl: this.qrDataUrl,
-      connectedPhones: this.clients.size,
+      connectedPhones: devices.length,
+      devices,
       addresses: this.addresses,
     };
   }
@@ -194,12 +235,16 @@ export class NaviHub {
     });
 
     const wss = new WebSocketServer({ noServer: true });
-    wss.on('connection', (ws) => {
-      this.clients.add(ws);
-      this.callbacks.onPhoneCountChanged(this.clients.size);
-      this.callbacks.onLog('info', 'Phone connected to Navi Hub', `${this.clients.size} paired device(s)`);
+    wss.on('connection', (ws, req) => {
+      const device: ConnectedDevice = {
+        id: crypto.randomUUID(),
+        name: detectDeviceLabel(String(req.headers['user-agent'] ?? '')),
+        connectedAt: Date.now(),
+      };
+      this.clients.set(ws, device);
+      this.callbacks.onDevicesChanged(Array.from(this.clients.values()));
+      this.callbacks.onLog('info', 'Phone connected to Navi Hub', `${device.name} (${this.clients.size} connected)`);
 
-      // Send initial snapshot
       ws.send(JSON.stringify({ type: 'snapshot', data: this.callbacks.getSnapshot() }));
 
       ws.on('message', (raw) => {
@@ -207,8 +252,12 @@ export class NaviHub {
       });
 
       ws.on('close', () => {
+        const gone = this.clients.get(ws);
         this.clients.delete(ws);
-        this.callbacks.onPhoneCountChanged(this.clients.size);
+        this.callbacks.onDevicesChanged(Array.from(this.clients.values()));
+        if (gone) {
+          this.callbacks.onLog('info', 'Phone disconnected', gone.name);
+        }
       });
     });
 
@@ -247,17 +296,17 @@ export class NaviHub {
   async rotatePairing(): Promise<PhoneHubStatus> {
     this.rotateCredentials();
     this.qrDataUrl = null;
-    for (const ws of this.clients) {
+    for (const ws of this.clients.keys()) {
       ws.close(4001, 'Pairing rotated');
     }
     this.clients.clear();
-    this.callbacks.onPhoneCountChanged(0);
+    this.callbacks.onDevicesChanged([]);
     this.callbacks.onLog('info', 'Pairing code rotated — previous phone sessions disconnected');
     return this.getStatus();
   }
 
   stop(): void {
-    for (const ws of this.clients) {
+    for (const ws of this.clients.keys()) {
       try {
         ws.close(1000, 'Hub stopped');
       } catch {
@@ -265,7 +314,7 @@ export class NaviHub {
       }
     }
     this.clients.clear();
-    this.callbacks.onPhoneCountChanged(0);
+    this.callbacks.onDevicesChanged([]);
     if (this.wss) {
       try {
         this.wss.close();
@@ -290,7 +339,7 @@ export class NaviHub {
   broadcast(message: Record<string, unknown>): void {
     if (this.clients.size === 0) return;
     const raw = JSON.stringify(message);
-    for (const ws of this.clients) {
+    for (const ws of this.clients.keys()) {
       if (ws.readyState === WebSocket.OPEN) {
         ws.send(raw);
       }
@@ -300,9 +349,17 @@ export class NaviHub {
   private async handleWsMessage(ws: WebSocket, raw: string): Promise<void> {
     if (raw.length > MAX_BODY_BYTES) return;
     try {
-      const msg = JSON.parse(raw) as { type?: string; text?: unknown; action?: unknown; id?: unknown };
+      const msg = JSON.parse(raw) as { type?: string; name?: unknown; text?: unknown; action?: unknown; id?: unknown };
       if (msg.type === 'ping') {
         ws.send(JSON.stringify({ type: 'pong' }));
+        return;
+      }
+      if (msg.type === 'hello' && typeof msg.name === 'string' && msg.name.trim()) {
+        const device = this.clients.get(ws);
+        if (device) {
+          device.name = msg.name.trim().slice(0, 48);
+          this.callbacks.onDevicesChanged(Array.from(this.clients.values()));
+        }
         return;
       }
       if (msg.type === 'command') {

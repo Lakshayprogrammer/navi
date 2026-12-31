@@ -2,10 +2,12 @@ import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { SkillStore } from './skillStore';
 import type { LogLevel } from './types';
 
 export interface LocalAssistantDeps {
   notesPath: string;
+  skillStore?: SkillStore;
   userHome?: string;
   ollamaUrl?: string;
   resolveYouTubeVideo?: (query: string) => Promise<string | null>;
@@ -15,6 +17,7 @@ export interface LocalAssistantDeps {
   dispatchDesktop: (method: string, params: Record<string, unknown>) => Promise<boolean>;
   onLabel: (text: string) => void;
   onReply?: (text: string) => void;
+  onSkillsChanged?: () => void;
   onLog: (level: LogLevel, title: string, detail?: string) => void;
   getStatusSummary: () => string;
 }
@@ -66,11 +69,11 @@ const SITE_SHORTCUTS: Record<string, string> = {
 };
 
 const HELP_TEXT = [
+  'Train Navi: teach <trigger> => <step 1>; <step 2>  |  tasks / skills  |  forget <trigger>',
   'Apps/Sites/Folders: open youtube | open navi folder | open downloads | open notepad',
-  'Media: play <song> (auto-plays #1 YouTube result!) | pause | resume | next song | volume up/down | mute audio | fullscreen',
-  'Browser: new tab | close tab | next tab | refresh page | go back | scroll down/up | page down/up | find <text>',
+  'Media: play <song> | pause | resume | next song | volume up/down | mute audio | fullscreen',
+  'Browser: new tab | close tab | next tab | refresh page | go back | scroll down/up | find <text>',
   'Editing/Windows: copy | paste | cut | undo | redo | select all | save | enter | switch window | show desktop | minimize | maximize | close window',
-  'Typing: type <text> | write <text>',
   'Work: search <query> | note <text> | notes | timer <N>s/<N>m | screenshot | status | time | date',
 ].join('\n');
 
@@ -262,16 +265,73 @@ export class LocalAssistant {
     this.timers.clear();
   }
 
-  async run(rawText: string, source: 'phone' | 'desktop'): Promise<LocalCommandResult> {
+  async run(rawText: string, source: 'phone' | 'desktop', depth = 0): Promise<LocalCommandResult> {
     const text = rawText
       .replace(/^(?:hey\s+navi|ok\s+navi|hi\s+navi|navi)[,:\s]+/i, '')
       .replace(/\s+(?:please|for me)[.!?]*$/i, '')
       .replace(/[.!?]+$/, '')
       .trim();
     if (!text) return { ok: false, message: 'Empty command.' };
+    if (depth > 3) return this.respond('Navi', 'Stopped recursive task loop.', 'warn');
 
     const lower = text.toLowerCase();
     const tag = source === 'phone' ? '[Phone]' : '[Desktop]';
+
+    // Teach / list / forget custom multi-step tasks
+    if (this.deps.skillStore) {
+      const teachMatch = /^(?:teach|train)\s+(.+?)\s*(?:=>|->|:)\s*(.+)$/i.exec(text);
+      if (teachMatch) {
+        const trigger = teachMatch[1].trim();
+        const steps = teachMatch[2].split(/\s*(?:;|&&|\|)\s*/).filter(Boolean);
+        try {
+          const saved = this.deps.skillStore.upsert(trigger, steps);
+          this.deps.onSkillsChanged?.();
+          return this.respond(
+            `${tag} Trained task`,
+            `When you say "${saved.trigger}", I'll run: ${saved.steps.join(' → ')}`,
+          );
+        } catch (err) {
+          return this.respond('Navi', err instanceof Error ? err.message : String(err), 'warn');
+        }
+      }
+
+      if (lower === 'skills' || lower === 'tasks' || lower === 'list tasks' || lower === 'list skills') {
+        const list = this.deps.skillStore.list();
+        const body = list.length
+          ? list.map((s, i) => `${i + 1}. "${s.trigger}" → ${s.steps.join(' → ')}`).join('\n')
+          : 'No trained tasks yet. Use: teach <phrase> => <step 1>; <step 2>';
+        return this.respond(`Trained Tasks (${list.length})`, body, 'info', false);
+      }
+
+      const forgetMatch = /^(?:forget|delete task|remove task)\s+(.+)$/i.exec(text);
+      if (forgetMatch) {
+        const target = forgetMatch[1].trim();
+        const removed = this.deps.skillStore.removeByTrigger(target);
+        if (removed) {
+          this.deps.onSkillsChanged?.();
+          return this.respond('Navi', `Forgot trained task "${target}".`);
+        }
+        return this.respond('Navi', `No trained task named "${target}".`, 'warn');
+      }
+
+      // Execute matching custom trained task!
+      const matched = this.deps.skillStore.match(text);
+      if (matched) {
+        this.deps.onLog('info', `${tag} Running task "${matched.trigger}"`, matched.steps.join(' → '));
+        this.deps.onLabel(`Running: ${matched.trigger}`);
+        this.deps.onReply?.(`Running ${matched.trigger}`);
+        let okCount = 0;
+        for (const step of matched.steps) {
+          const res = await this.run(step, source, depth + 1);
+          if (res.ok) okCount += 1;
+          await new Promise((r) => setTimeout(r, 280));
+        }
+        return {
+          ok: okCount === matched.steps.length,
+          message: `Completed "${matched.trigger}" (${okCount}/${matched.steps.length} steps)`,
+        };
+      }
+    }
 
     // Instant 1-phrase desktop/browser/media actions (respecting read-only toggle!)
     if (lower in QUICK_KEYS) {

@@ -1,11 +1,13 @@
 import { contextBridge, ipcRenderer } from 'electron';
 import type {
   AuthStatus,
+  ConnectedDevice,
   CursorPayload,
   DisplaySourceInfo,
   FrameMeta,
   InkPayload,
   LogEntry,
+  NaviSkillInfo,
   OverlayState,
   PhoneHubStatus,
   SessionState,
@@ -37,6 +39,13 @@ const naviApi = {
   stopHub: (): Promise<PhoneHubStatus> => ipcRenderer.invoke('hub:stop'),
   rotateHubPairing: (): Promise<PhoneHubStatus> => ipcRenderer.invoke('hub:rotate'),
   pushPreview: (dataUrl: string): void => ipcRenderer.send('hub:preview', dataUrl),
+
+  // Train Navi (custom tasks)
+  listSkills: (): Promise<NaviSkillInfo[]> => ipcRenderer.invoke('skills:list'),
+  saveSkill: (payload: { trigger: string; steps: string[]; description?: string }): Promise<NaviSkillInfo> =>
+    ipcRenderer.invoke('skills:save', payload),
+  deleteSkill: (id: string): Promise<boolean> => ipcRenderer.invoke('skills:delete', id),
+  runSkill: (trigger: string): Promise<{ ok: boolean; message: string }> => ipcRenderer.invoke('skills:run', trigger),
 
   // Follow-up command & Local (no sign-in) mode
   getMode: (): Promise<'local' | 'skydive'> => ipcRenderer.invoke('mode:get'),
@@ -78,7 +87,8 @@ const naviApi = {
   onSetMuted: (cb: (muted: boolean) => void) => subscribe<boolean>('event:setMuted', cb),
   onVoiceStatus: (cb: (info: { status: 'idle' | 'listening' | 'error'; detail?: string }) => void) =>
     subscribe('event:voiceStatus', cb),
-  onPhoneCount: (cb: (count: number) => void) => subscribe<number>('event:phoneCount', cb),
+  onDevicesChanged: (cb: (devices: ConnectedDevice[]) => void) => subscribe<ConnectedDevice[]>('event:devices', cb),
+  onSkillsChanged: (cb: (skills: NaviSkillInfo[]) => void) => subscribe<NaviSkillInfo[]>('event:skills', cb),
   onOverlayState: (cb: (state: OverlayState) => void) => subscribe<OverlayState>('overlay:state', cb),
   onOverlayInk: (cb: (payload: { ink: InkPayload; frameWidth: number; frameHeight: number }) => void) =>
     subscribe('overlay:ink', cb),

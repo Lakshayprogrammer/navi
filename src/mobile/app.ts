@@ -6,12 +6,20 @@ interface LogEntry {
   detail?: string;
 }
 
+interface NaviSkill {
+  id: string;
+  trigger: string;
+  steps: string[];
+  description?: string;
+}
+
 interface Snapshot {
   sessionState: string;
   muted: boolean;
   controlEnabled: boolean;
   signedIn: boolean;
   previewDataUrl: string | null;
+  skills?: NaviSkill[];
   logs: LogEntry[];
 }
 
@@ -60,7 +68,10 @@ const stateBadge = $('stateBadge');
 const previewCard = $('previewCard');
 const previewImg = $<HTMLImageElement>('previewImg');
 const previewEmpty = $('previewEmpty');
+const btnRefreshScreen = $<HTMLButtonElement>('btnRefreshScreen');
 const desktopControlsCard = $('desktopControlsCard');
+const skillsCard = $('skillsCard');
+const skillChips = $('skillChips');
 const pairCard = $('pairCard');
 const hubUrlInput = $<HTMLInputElement>('hubUrlInput');
 const pinInput = $<HTMLInputElement>('pinInput');
@@ -189,11 +200,30 @@ function setDesktopModeUi(connected: boolean): void {
   btnShowPair.hidden = connected;
   if (connected) pairCard.hidden = true;
   if (!connected) {
+    skillsCard.hidden = true;
     connText.textContent = 'Mobile Assistant (Standalone)';
     modeBadge.textContent = 'MOBILE';
     modeBadge.className = 'pill';
     stateBadge.textContent = 'Ready';
     stateBadge.className = 'pill active';
+  }
+}
+
+function renderSkills(skills: NaviSkill[]): void {
+  skillChips.innerHTML = '';
+  if (!skills.length) {
+    skillsCard.hidden = true;
+    return;
+  }
+  skillsCard.hidden = !isConnectedToDesktop();
+  for (const s of skills) {
+    const chip = document.createElement('button');
+    chip.type = 'button';
+    chip.className = 'chip';
+    chip.textContent = s.trigger;
+    chip.title = s.steps.join(' → ');
+    chip.addEventListener('click', () => void sendCommand({ text: s.trigger }));
+    skillChips.append(chip);
   }
 }
 
@@ -213,6 +243,9 @@ function applyState(next: Partial<Snapshot>): void {
     previewImg.src = state.previewDataUrl;
     previewImg.hidden = false;
     previewEmpty.hidden = true;
+  }
+  if (next.skills) {
+    renderSkills(next.skills);
   }
   if (next.logs) {
     renderLogs(next.logs);
@@ -375,6 +408,15 @@ function connectWs(): void {
     connText.textContent = 'Connected to Desktop';
     setDesktopModeUi(true);
     pairError.hidden = true;
+    const ua = navigator.userAgent;
+    const label = /iphone/i.test(ua)
+      ? 'iPhone'
+      : /ipad/i.test(ua)
+        ? 'iPad'
+        : /android/i.test(ua)
+          ? 'Android Phone'
+          : 'Mobile Browser';
+    socket.send(JSON.stringify({ type: 'hello', name: label }));
   };
 
   socket.onmessage = (event) => {
@@ -382,6 +424,7 @@ function connectWs(): void {
       const msg = JSON.parse(String(event.data));
       if (msg.type === 'snapshot') applyState(msg.data);
       else if (msg.type === 'state') applyState(msg.data);
+      else if (msg.type === 'skills' && Array.isArray(msg.data)) renderSkills(msg.data);
       else if (msg.type === 'log') appendLogRow(msg.data);
       else if (msg.type === 'preview' && msg.dataUrl) applyState({ previewDataUrl: msg.dataUrl });
     } catch {
@@ -534,6 +577,7 @@ btnClearLog.addEventListener('click', () => {
 
 btnStart.addEventListener('click', () => void sendCommand({ action: 'start' }));
 btnStop.addEventListener('click', () => void sendCommand({ action: 'stop' }));
+btnRefreshScreen.addEventListener('click', () => void sendCommand({ action: 'refresh_preview' }));
 btnMute.addEventListener('click', () => void sendCommand({ action: state.muted ? 'unmute' : 'mute' }));
 btnToggleCtrl.addEventListener('click', () =>
   void sendCommand({ action: state.controlEnabled ? 'control_off' : 'control_on' }),
