@@ -44,6 +44,16 @@ test('LocalAssistant runs zero-sign-in work commands, notes, search, open URL, a
   });
 
   try {
+    // wake words ("hay navi", "navi", "ok navi", "hello navi")
+    for (const wake of ['navi', 'hay navi', 'hey navi', 'ok navi', 'okay navi', 'hello navi', 'hi navi']) {
+      const wRes = await assistant.run(wake, 'desktop');
+      assert.equal(wRes.ok, true);
+      assert.match(wRes.message, /listening/i);
+    }
+    assert.equal((await assistant.run('hay navi status', 'desktop')).ok, true);
+    assert.equal((await assistant.run('ok navi what time is it', 'phone')).ok, true);
+    assert.equal((await assistant.run('hello navi status', 'phone')).ok, true);
+
     // greeting, time, date & spoken reply
     const greet = await assistant.run('Hello', 'desktop');
     assert.equal(greet.ok, true);

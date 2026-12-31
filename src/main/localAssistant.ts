@@ -273,8 +273,25 @@ export class LocalAssistant {
   }
 
   async run(rawText: string, source: 'phone' | 'desktop', depth = 0): Promise<LocalCommandResult> {
-    const text = rawText
-      .replace(/^(?:hey\s+navi|ok\s+navi|hi\s+navi|navi)[,:\s]+/i, '')
+    const cleanedRaw = rawText.trim().replace(/[.!?]+$/, '').trim();
+    const cleanedLower = cleanedRaw.toLowerCase();
+
+    // Standalone wake-word / greeting ("navi", "hay navi", "hey navi", "ok navi", "hello navi", etc.)
+    if (
+      /^(?:(?:hey|hay|hi|hello|helo|hlo|ok|okay|yo|listen|wake\s+up|good\s+(?:morning|afternoon|evening))\s+)?navi$/.test(
+        cleanedLower,
+      ) ||
+      /^are\s+you\s+there(?:\s+navi)?$/.test(cleanedLower)
+    ) {
+      if (depth === 0) this.deps.onInterrupt?.();
+      return this.respond('Navi', "Yes, I'm listening! What can I do for you?", 'info', true);
+    }
+
+    const text = cleanedRaw
+      .replace(
+        /^(?:(?:hey|hay|ok|okay|hello|hi|helo|hlo|yo|listen|wake\s+up|good\s+(?:morning|afternoon|evening))\s+)?navi[,:\s]+/i,
+        '',
+      )
       .replace(/\s+(?:please|for me)[.!?]*$/i, '')
       .replace(/[.!?]+$/, '')
       .trim();

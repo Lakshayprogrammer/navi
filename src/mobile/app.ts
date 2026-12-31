@@ -29,12 +29,13 @@ const NOTES_KEY = 'navi_mobile_notes';
 const SPEAK_KEY = 'navi_mobile_speak';
 
 const DEFAULT_PRESETS = [
-  'hello',
+  'hey navi',
+  'ok navi',
+  'hello navi',
   'help',
   'what time is it',
   'open youtube',
   'notes',
-  'timer 5m',
 ];
 
 const SITE_SHORTCUTS: Record<string, string> = {
@@ -280,7 +281,32 @@ function saveNotes(notes: string[]): void {
 }
 
 function runStandaloneCommand(rawText: string): void {
-  const text = rawText.replace(/^(?:hey\s+navi|ok\s+navi|navi)[,:\s]+/i, '').trim();
+  const cleanedRaw = rawText.trim().replace(/[.!?]+$/, '').trim();
+  const cleanedLower = cleanedRaw.toLowerCase();
+
+  // Standalone wake-word replies ("navi", "hay navi", "hey navi", "ok navi", "hello navi", etc.)
+  if (
+    /^(?:(?:hey|hay|hi|hello|helo|hlo|ok|okay|yo|listen|wake\s+up|good\s+(?:morning|afternoon|evening))\s+)?navi$/.test(
+      cleanedLower,
+    ) ||
+    /^are\s+you\s+there(?:\s+navi)?$/.test(cleanedLower)
+  ) {
+    localLog('info', `[You] ${cleanedRaw}`);
+    const msg = "Yes, I'm listening! What can I do for you?";
+    localLog('info', 'Navi', msg);
+    speak(msg);
+    orb.classList.add('active');
+    window.setTimeout(() => orb.classList.remove('active'), 1200);
+    return;
+  }
+
+  const text = cleanedRaw
+    .replace(
+      /^(?:(?:hey|hay|ok|okay|hello|hi|helo|hlo|yo|listen|wake\s+up|good\s+(?:morning|afternoon|evening))\s+)?navi[,:\s]+/i,
+      '',
+    )
+    .replace(/\s+(?:please|for me)[.!?]*$/i, '')
+    .trim();
   if (!text) return;
   const lower = text.toLowerCase();
 

@@ -34,7 +34,10 @@ try {
   # High-accuracy command grammar loaded BEFORE dictation so common actions snap accurately!
   $phrases = New-Object System.Speech.Recognition.Choices
   $cmdList = @(
-    'hello', 'hi navi', 'hey navi', 'thank you', 'help', 'status',
+    'navi', 'hey navi', 'hay navi', 'ok navi', 'okay navi', 'hello navi', 'hi navi',
+    'yo navi', 'listen navi', 'wake up navi', 'good morning navi', 'good evening navi',
+    'are you there', 'are you there navi',
+    'hello', 'hi', 'hey', 'thank you', 'help', 'status',
     'what time is it', 'what date is it', 'screenshot', 'refresh preview',
     'scroll down', 'scroll up', 'page down', 'page up', 'go to top', 'go to bottom',
     'pause', 'resume', 'pause video', 'resume video', 'play pause',
