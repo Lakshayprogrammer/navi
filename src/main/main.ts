@@ -15,7 +15,9 @@ import {
 import { AuthManager } from './auth';
 import { NaviBrain } from './brain';
 import { DesktopAdapter } from './desktopAdapter';
+import { analyzeLogEntries, formatReportText, probeHttpJson, type DiagnosticCheck, type DiagnosticFixId, type DiagnosticsReport } from './diagnostics';
 import { LocalAssistant } from './localAssistant';
+import { LogStore } from './logStore';
 import { NaviHub } from './naviHub';
 import { postSkydiveOffer, SignalingError } from './signaling';
 import { SkillStore } from './skillStore';
@@ -67,6 +69,7 @@ let authManager: AuthManager;
 let desktopAdapter: DesktopAdapter;
 let skillStore: SkillStore;
 let naviBrain: NaviBrain;
+let logStore: LogStore;
 let localAssistant: LocalAssistant;
 let voiceEngine: WindowsVoiceEngine;
 let naviHub: NaviHub;
@@ -114,8 +117,6 @@ async function refreshDesktopPreview(): Promise<void> {
   }
 }
 
-let logSeq = 0;
-const recentLogs: LogEntry[] = [];
 let sessionState: SessionState = 'idle';
 let micMuted = false;
 let latestPreviewDataUrl: string | null = null;
@@ -131,11 +132,157 @@ let overlayState: OverlayState = {
 };
 
 function emitLog(level: LogLevel, title: string, detail?: string): void {
-  const entry: LogEntry = { id: ++logSeq, ts: Date.now(), level, title, detail };
-  recentLogs.push(entry);
-  if (recentLogs.length > 150) recentLogs.shift();
+  const entry: LogEntry = logStore
+    ? logStore.append(level, title, detail)
+    : { id: Date.now(), ts: Date.now(), level, title, detail };
   mainWindow?.webContents.send('event:log', entry);
   naviHub?.broadcast({ type: 'log', data: entry });
+}
+
+async function runDiagnostics(): Promise<DiagnosticsReport> {
+  const entries = logStore ? logStore.list(400) : [];
+  const logSummary = analyzeLogEntries(entries);
+  const checks: DiagnosticCheck[] = [];
+
+  // 1. Active Brain live check
+  const cfg = naviBrain.getConfig();
+  if (!cfg.enabled) {
+    checks.push({ id: 'brain', label: 'AI Brain', status: 'warn', summary: 'Disabled — using built-in rules only.' });
+  } else {
+    const res = await naviBrain.testConnection();
+    checks.push({
+      id: 'brain',
+      label: `AI Brain (${cfg.provider})`,
+      status: res.ok ? 'ok' : 'error',
+      summary: res.ok ? `${res.model ?? cfg.model} ready` : res.message,
+      latencyMs: res.latencyMs,
+      fixId: res.ok ? undefined : 'use_ollama',
+      fixLabel: res.ok ? undefined : 'Use Ollama',
+    });
+  }
+
+  // 2. Local Ollama check
+  const ollama = await probeHttpJson('http://127.0.0.1:11434/api/tags', 2000);
+  const ollamaModels = Array.isArray((ollama.body as { models?: Array<{ name?: string }> } | undefined)?.models)
+    ? ((ollama.body as { models: Array<{ name?: string }> }).models.map((m) => m.name).filter(Boolean) as string[])
+    : [];
+  checks.push({
+    id: 'ollama',
+    label: 'Ollama Local',
+    status: ollama.ok ? 'ok' : 'warn',
+    summary: ollama.ok
+      ? ollamaModels.length > 0
+        ? `Running (${ollamaModels.slice(0, 2).join(', ')})`
+        : 'Running (no models pulled)'
+      : 'Not running on 127.0.0.1:11434',
+    latencyMs: ollama.ok ? ollama.latencyMs : undefined,
+  });
+
+  // 3. OmniRoute local gateway check
+  const omni = await probeHttpJson('http://127.0.0.1:20128/api/health', 2000);
+  checks.push({
+    id: 'omniroute',
+    label: 'OmniRoute Gateway',
+    status: omni.ok ? 'ok' : 'warn',
+    summary: omni.ok ? 'Healthy on localhost:20128' : 'Offline (optional)',
+    latencyMs: omni.ok ? omni.latencyMs : undefined,
+  });
+
+  // 4. Phone Hub check
+  const hubSt = await naviHub.getStatus();
+  checks.push({
+    id: 'hub',
+    label: 'Phone Hub',
+    status: hubSt.running ? 'ok' : 'warn',
+    summary: hubSt.running
+      ? `Listening on ${hubSt.url ?? 'port 3780'} (${hubSt.devices.length} phone(s))`
+      : 'Stopped — start to pair your phone',
+    fixId: hubSt.running ? undefined : 'start_hub',
+    fixLabel: hubSt.running ? undefined : 'Start Hub',
+  });
+
+  // 5. HTTPS Tunnel check
+  const tSt = tunnelManager.getStatus();
+  checks.push({
+    id: 'tunnel',
+    label: 'Mobile Data Tunnel',
+    status: tSt.running ? 'ok' : tSt.installed ? 'warn' : 'warn',
+    summary: tSt.running
+      ? `Online (${tSt.url})`
+      : tSt.installed
+        ? 'cloudflared ready (tunnel off)'
+        : 'cloudflared not installed',
+  });
+
+  // 6. Skills check
+  const skills = skillStore.list();
+  checks.push({
+    id: 'skills',
+    label: 'Trained Skills',
+    status: skills.length > 0 ? 'ok' : 'warn',
+    summary: skills.length > 0 ? `${skills.length} custom/starter task(s) loaded` : 'No tasks loaded',
+    fixId: skills.length > 0 ? undefined : 'seed_skills',
+    fixLabel: skills.length > 0 ? undefined : 'Seed Tasks',
+  });
+
+  // 7. Voice engine check
+  checks.push({
+    id: 'voice',
+    label: 'Voice Engine',
+    status: voiceEngine.isListening() ? 'ok' : 'warn',
+    summary: voiceEngine.isListening() ? 'Offline Speech Recognition active' : 'Standby (click Start Navi)',
+  });
+
+  const hasError = checks.some((c) => c.status === 'error') || logSummary.findings.some((f) => f.severity === 'error');
+  const hasWarn = checks.some((c) => c.status === 'warn') || logSummary.findings.some((f) => f.severity === 'warn');
+
+  return {
+    checkedAt: Date.now(),
+    overall: hasError ? 'error' : hasWarn ? 'warn' : 'ok',
+    totalLogs: entries.length,
+    errorCount: logSummary.errorCount,
+    warnCount: logSummary.warnCount,
+    cmdCount: logSummary.cmdCount,
+    checks,
+    findings: logSummary.findings,
+  };
+}
+
+async function applyDiagnosticFix(fixId: DiagnosticFixId): Promise<{ ok: boolean; message: string }> {
+  switch (fixId) {
+    case 'clear_memory':
+      naviBrain.clearMemory();
+      emitLog('info', 'Auto-fix: Cleared AI Brain memory');
+      return { ok: true, message: 'Cleared conversation memory.' };
+    case 'clear_logs':
+      logStore.clear();
+      emitLog('info', 'Logs cleared');
+      return { ok: true, message: 'Cleared log history.' };
+    case 'seed_skills': {
+      skillStore.upsert('work mode', ['open github', 'open gmail', 'open calendar'], 'Open daily work tabs');
+      skillStore.upsert('focus mode', ['timer 25m', 'note Focus session started'], 'Start a 25-minute Pomodoro timer');
+      syncSkillsEverywhere();
+      emitLog('info', 'Auto-fix: Restored starter skills');
+      return { ok: true, message: 'Restored starter workflows.' };
+    }
+    case 'start_hub': {
+      const st = await naviHub.start();
+      mainWindow?.webContents.send('event:hub', st);
+      emitLog('info', 'Auto-fix: Started Phone Hub', st.url ?? undefined);
+      return { ok: true, message: `Phone Hub running at ${st.url ?? 'port 3780'}.` };
+    }
+    case 'use_ollama': {
+      const saved = naviBrain.saveConfig({
+        enabled: true,
+        provider: 'ollama',
+        baseUrl: 'http://127.0.0.1:11434',
+        model: 'qwen2.5:1.5b',
+        visionEnabled: false,
+      });
+      emitLog('info', `Auto-fix: Switched Brain to ${saved.provider} (${saved.model})`);
+      return { ok: true, message: 'Switched AI Brain to local Ollama (qwen2.5:1.5b).' };
+    }
+  }
 }
 
 function broadcastHubState(): void {
@@ -218,6 +365,13 @@ async function handleRemoteCommand(cmd: RemoteCommandPayload): Promise<{ ok: boo
   }
 
   if (cmd.text) {
+    if (/\b(?:analyze|analyse|check)\s+logs?\b|\bhealth\s*check\b|\bdiagnostics?\b/i.test(cmd.text)) {
+      const report = await runDiagnostics();
+      const issues = report.findings.length;
+      const msg = `Diagnostics ${report.overall.toUpperCase()}: ${report.errorCount} error(s), ${report.warnCount} warning(s), ${issues} finding(s).`;
+      emitLog(report.overall === 'error' ? 'error' : report.overall === 'warn' ? 'warn' : 'cmd', `${originLabel} Diagnostics`, msg);
+      return { ok: report.overall !== 'error', message: msg };
+    }
     if (assistantMode === 'local' || !protocolHost || sessionState !== 'active') {
       if (assistantMode === 'local') {
         return localAssistant.run(cmd.text, cmd.source);
@@ -475,6 +629,29 @@ function registerIpc(): void {
     emitLog('info', 'Navi Brain conversation memory cleared');
   });
 
+  // Persistent logs & Log Analyzer / Auto-Fix
+  ipcMain.handle('logs:list', () => (logStore ? logStore.list(250) : []));
+  ipcMain.handle('logs:clear', () => {
+    logStore?.clear();
+  });
+  ipcMain.handle('diag:analyze', async () => {
+    const report = await runDiagnostics();
+    emitLog(
+      report.overall === 'error' ? 'warn' : 'info',
+      `Log analysis: ${report.overall.toUpperCase()}`,
+      `${report.totalLogs} logs scanned · ${report.errorCount} error(s), ${report.warnCount} warning(s), ${report.findings.length} finding(s)`,
+    );
+    return report;
+  });
+  ipcMain.handle('diag:fix', (_event, fixId: DiagnosticFixId) => applyDiagnosticFix(fixId));
+  ipcMain.handle('diag:export', async () => {
+    const report = await runDiagnostics();
+    const text = formatReportText(report, logStore ? logStore.list(60) : []);
+    clipboard.writeText(text);
+    emitLog('info', 'Diagnostics report copied to clipboard');
+    return { ok: true, text };
+  });
+
   // Train Navi (custom multi-step tasks)
   ipcMain.handle('skills:list', () => skillStore.list());
   ipcMain.handle(
@@ -686,6 +863,7 @@ app.whenReady().then(() => {
     },
   });
 
+  logStore = new LogStore(app.getPath('userData'));
   skillStore = new SkillStore(path.join(app.getPath('userData'), 'navi-skills.json'));
   naviBrain = new NaviBrain(app.getPath('userData'), {
     isAvailable: () => safeStorage.isEncryptionAvailable(),
@@ -754,7 +932,7 @@ app.whenReady().then(() => {
       signedIn: authManager.getStatus().signedIn,
       previewDataUrl: latestPreviewDataUrl,
       skills: skillStore.list(),
-      logs: recentLogs.slice(-80),
+      logs: logStore ? logStore.list(80) : [],
     }),
     onRemoteCommand: handleRemoteCommand,
     onDevicesChanged: (devices) => {

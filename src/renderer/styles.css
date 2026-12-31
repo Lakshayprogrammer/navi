@@ -679,7 +679,75 @@ select option { background: #181430; color: #f5f4ff; }
   color: var(--ok);
 }
 
-.full-log-card { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.full-log-card { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 10px; }
+
+.log-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.log-toolbar input { flex: 1; min-width: 180px; border-radius: 999px; padding: 6px 12px; font-size: 12px; }
+.filter-pills { display: flex; gap: 5px; }
+.fpill {
+  border: 1px solid var(--glass-border);
+  background: var(--glass-soft);
+  color: var(--muted);
+  border-radius: 999px;
+  padding: 5px 10px;
+  font: inherit;
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.fpill.active {
+  color: var(--text);
+  border-color: var(--accent-2);
+  background: linear-gradient(135deg, rgba(192, 132, 252, 0.24), rgba(90, 228, 255, 0.18));
+}
+
+/* Diagnostics Card */
+.diag-card { display: flex; flex-direction: column; gap: 10px; }
+.diag-checks {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(210px, 1fr));
+  gap: 8px;
+}
+.dcheck {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 10px 12px;
+  border-radius: 14px;
+  background: var(--glass-soft);
+  border: 1px solid var(--glass-border);
+  box-shadow: inset 0 1px 0 var(--glass-specular);
+  font-size: 12px;
+}
+.dcheck.ok { border-color: rgba(52, 211, 153, 0.42); }
+.dcheck.warn { border-color: rgba(251, 191, 36, 0.42); }
+.dcheck.error { border-color: rgba(251, 113, 133, 0.50); }
+.dcheck-head { display: flex; justify-content: space-between; gap: 6px; font-weight: 700; font-size: 11px; }
+.dcheck.ok .dcheck-st { color: var(--ok); }
+.dcheck.warn .dcheck-st { color: var(--warn); }
+.dcheck.error .dcheck-st { color: var(--danger); }
+.dcheck-sum { color: var(--muted); font-size: 11px; word-break: break-word; }
+
+.diag-findings { display: flex; flex-direction: column; gap: 6px; }
+.dfind {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 9px 12px;
+  border-radius: 12px;
+  background: var(--glass-soft);
+  border: 1px solid rgba(251, 191, 36, 0.36);
+  font-size: 12px;
+}
+.dfind.error { border-color: rgba(251, 113, 133, 0.48); }
+.dfind-txt { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.dfind-txt span { color: var(--muted); font-size: 11px; }
 
 .muted { color: var(--muted); font-style: normal; }
 kbd, code {

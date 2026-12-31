@@ -167,3 +167,37 @@ export interface TunnelStatusInfo {
   installed: boolean;
 }
 
+export type DiagnosticStatus = 'ok' | 'warn' | 'error';
+export type DiagnosticFixId = 'seed_skills' | 'clear_memory' | 'start_hub' | 'use_ollama' | 'clear_logs';
+
+export interface DiagnosticCheckInfo {
+  id: string;
+  label: string;
+  status: DiagnosticStatus;
+  summary: string;
+  latencyMs?: number;
+  fixId?: DiagnosticFixId;
+  fixLabel?: string;
+}
+
+export interface LogFindingInfo {
+  code: string;
+  severity: DiagnosticStatus;
+  count: number;
+  title: string;
+  suggestion: string;
+  fixId?: DiagnosticFixId;
+  fixLabel?: string;
+}
+
+export interface DiagnosticsReportInfo {
+  checkedAt: number;
+  overall: DiagnosticStatus;
+  totalLogs: number;
+  errorCount: number;
+  warnCount: number;
+  cmdCount: number;
+  checks: DiagnosticCheckInfo[];
+  findings: LogFindingInfo[];
+}
+

@@ -143,6 +143,40 @@ export interface NaviSkillInfo {
   description?: string;
 }
 
+export type DiagnosticStatus = 'ok' | 'warn' | 'error';
+export type DiagnosticFixId = 'seed_skills' | 'clear_memory' | 'start_hub' | 'use_ollama' | 'clear_logs';
+
+export interface DiagnosticCheckInfo {
+  id: string;
+  label: string;
+  status: DiagnosticStatus;
+  summary: string;
+  latencyMs?: number;
+  fixId?: DiagnosticFixId;
+  fixLabel?: string;
+}
+
+export interface LogFindingInfo {
+  code: string;
+  severity: DiagnosticStatus;
+  count: number;
+  title: string;
+  suggestion: string;
+  fixId?: DiagnosticFixId;
+  fixLabel?: string;
+}
+
+export interface DiagnosticsReportInfo {
+  checkedAt: number;
+  overall: DiagnosticStatus;
+  totalLogs: number;
+  errorCount: number;
+  warnCount: number;
+  cmdCount: number;
+  checks: DiagnosticCheckInfo[];
+  findings: LogFindingInfo[];
+}
+
 export interface NaviApi {
   getAuthStatus: () => Promise<AuthStatus>;
   signIn: (switchAccount?: boolean) => Promise<AuthStatus>;
@@ -183,6 +217,11 @@ export interface NaviApi {
   setSessionState: (state: SessionState) => void;
   setMuted: (muted: boolean) => void;
   log: (level: LogEntry['level'], title: string, detail?: string) => void;
+  listLogs: () => Promise<LogEntry[]>;
+  clearLogs: () => Promise<void>;
+  analyzeLogs: () => Promise<DiagnosticsReportInfo>;
+  runDiagnosticFix: (fixId: DiagnosticFixId) => Promise<{ ok: boolean; message: string }>;
+  exportDiagnostics: () => Promise<{ ok: boolean; text: string }>;
   overlayStop: () => void;
   overlayToggleMute: () => void;
   overlayShowMain: () => void;

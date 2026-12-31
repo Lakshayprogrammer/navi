@@ -4,6 +4,8 @@ import type {
   BrainConfigInfo,
   BrainProvider,
   ConnectedDevice,
+  DiagnosticFixId,
+  DiagnosticsReportInfo,
   DisplaySourceInfo,
   LogEntry,
   NaviSkillInfo,
@@ -79,6 +81,14 @@ const btnMute = $<HTMLButtonElement>('btnMute');
 const btnStop = $<HTMLButtonElement>('btnStop');
 const btnClearLog = $<HTMLButtonElement>('btnClearLog');
 const btnClearLogMini = $<HTMLButtonElement>('btnClearLogMini');
+const btnAnalyzeLogs = $<HTMLButtonElement>('btnAnalyzeLogs');
+const btnExportDiag = $<HTMLButtonElement>('btnExportDiag');
+const diagCard = $('diagCard');
+const diagHeadline = $('diagHeadline');
+const diagOverallBadge = $('diagOverallBadge');
+const diagChecks = $('diagChecks');
+const diagFindings = $('diagFindings');
+const logSearchInput = $<HTMLInputElement>('logSearchInput');
 const btnToggleHub = $<HTMLButtonElement>('btnToggleHub');
 const btnToggleTunnel = $<HTMLButtonElement>('btnToggleTunnel');
 const btnRotateHub = $<HTMLButtonElement>('btnRotateHub');
@@ -232,20 +242,161 @@ function createLogNode(entry: LogEntry): HTMLDivElement {
   return item;
 }
 
+let allLogs: LogEntry[] = [];
+let logLevelFilter: 'all' | 'cmd' | 'warn' | 'error' = 'all';
+
+function matchesLogFilter(entry: LogEntry): boolean {
+  if (logLevelFilter !== 'all' && entry.level !== logLevelFilter) return false;
+  const q = logSearchInput.value.trim().toLowerCase();
+  if (!q) return true;
+  return `${entry.title} ${entry.detail ?? ''}`.toLowerCase().includes(q);
+}
+
+function renderFilteredLogs(): void {
+  logList.innerHTML = '';
+  const visible = allLogs.filter(matchesLogFilter).slice(-250);
+  if (visible.length === 0) {
+    const empty = document.createElement('div');
+    empty.className = 'log-empty';
+    empty.textContent = allLogs.length === 0 ? 'Command Navi from this desktop or pair your phone.' : 'No logs match this filter.';
+    logList.append(empty);
+    return;
+  }
+  for (const e of visible) {
+    logList.append(createLogNode(e));
+  }
+  logList.scrollTop = logList.scrollHeight;
+}
+
 function appendLog(entry: LogEntry): void {
-  [logList, logListMini].forEach((container) => {
-    const empty = container.querySelector('.log-empty, .empty-state');
+  allLogs.push(entry);
+  if (allLogs.length > 400) allLogs = allLogs.slice(-400);
+
+  if (matchesLogFilter(entry)) {
+    const empty = logList.querySelector('.log-empty, .empty-state');
     if (empty) empty.remove();
-    container.append(createLogNode(entry));
-    while (container.children.length > (container === logList ? 250 : 60)) {
-      container.firstElementChild?.remove();
-    }
-    container.scrollTop = container.scrollHeight;
-  });
+    logList.append(createLogNode(entry));
+    while (logList.children.length > 250) logList.firstElementChild?.remove();
+    logList.scrollTop = logList.scrollHeight;
+  }
+
+  const miniEmpty = logListMini.querySelector('.log-empty, .empty-state');
+  if (miniEmpty) miniEmpty.remove();
+  logListMini.append(createLogNode(entry));
+  while (logListMini.children.length > 60) logListMini.firstElementChild?.remove();
+  logListMini.scrollTop = logListMini.scrollHeight;
+
   const combined = `${entry.title} ${entry.detail ?? ''}`;
   const inferred = inferMoodFromText(combined, entry.level);
   setMascotMood(inferred, entry.title, inferred === 'error' ? 2800 : 2200);
 }
+
+function renderDiagnostics(report: DiagnosticsReportInfo): void {
+  diagCard.hidden = false;
+  diagHeadline.textContent = `Diagnostics · ${report.totalLogs} logs (${report.errorCount} err, ${report.warnCount} warn)`;
+  diagOverallBadge.textContent = report.overall.toUpperCase();
+  diagOverallBadge.className = `chip-pill ${report.overall === 'ok' ? 'ok' : ''}`;
+
+  diagChecks.innerHTML = '';
+  for (const c of report.checks) {
+    const card = document.createElement('div');
+    card.className = `dcheck ${c.status}`;
+    const head = document.createElement('div');
+    head.className = 'dcheck-head';
+    const lbl = document.createElement('span');
+    lbl.textContent = c.label;
+    const st = document.createElement('span');
+    st.className = 'dcheck-st';
+    st.textContent = c.latencyMs !== undefined ? `${c.status.toUpperCase()} · ${c.latencyMs}ms` : c.status.toUpperCase();
+    head.append(lbl, st);
+    const sum = document.createElement('div');
+    sum.className = 'dcheck-sum';
+    sum.textContent = c.summary;
+    card.append(head, sum);
+    if (c.fixId && c.fixLabel) {
+      const fixBtn = document.createElement('button');
+      fixBtn.className = 'btn primary xs';
+      fixBtn.textContent = c.fixLabel;
+      fixBtn.addEventListener('click', () => void triggerDiagnosticFix(c.fixId!));
+      card.append(fixBtn);
+    }
+    diagChecks.append(card);
+  }
+
+  diagFindings.innerHTML = '';
+  for (const f of report.findings) {
+    const row = document.createElement('div');
+    row.className = `dfind ${f.severity}`;
+    const txt = document.createElement('div');
+    txt.className = 'dfind-txt';
+    const title = document.createElement('strong');
+    title.textContent = `${f.title} (×${f.count})`;
+    const sub = document.createElement('span');
+    sub.textContent = f.suggestion;
+    txt.append(title, sub);
+    row.append(txt);
+    if (f.fixId && f.fixLabel) {
+      const fixBtn = document.createElement('button');
+      fixBtn.className = 'btn primary xs';
+      fixBtn.textContent = f.fixLabel;
+      fixBtn.addEventListener('click', () => void triggerDiagnosticFix(f.fixId!));
+      row.append(fixBtn);
+    }
+    diagFindings.append(row);
+  }
+}
+
+async function triggerDiagnosticFix(fixId: DiagnosticFixId): Promise<void> {
+  const res = await api.runDiagnosticFix(fixId);
+  if (fixId === 'clear_logs') {
+    allLogs = [];
+    renderFilteredLogs();
+    logListMini.innerHTML = '';
+  }
+  if (fixId === 'use_ollama') {
+    applyBrainUi(await api.getBrain());
+  }
+  setMascotMood(res.ok ? 'happy' : 'error', res.message, 2200);
+  const next = await api.analyzeLogs();
+  renderDiagnostics(next);
+}
+
+logSearchInput.addEventListener('input', renderFilteredLogs);
+document.querySelectorAll<HTMLButtonElement>('#logFilterPills .fpill').forEach((btn) => {
+  btn.addEventListener('click', () => {
+    logLevelFilter = (btn.dataset.level as 'all' | 'cmd' | 'warn' | 'error') || 'all';
+    document.querySelectorAll('#logFilterPills .fpill').forEach((b) => b.classList.toggle('active', b === btn));
+    renderFilteredLogs();
+  });
+});
+
+btnAnalyzeLogs.addEventListener('click', async () => {
+  btnAnalyzeLogs.disabled = true;
+  btnAnalyzeLogs.textContent = 'Analyzing…';
+  setMascotMood('thinking', 'Analyzing logs & health…');
+  try {
+    const report = await api.analyzeLogs();
+    renderDiagnostics(report);
+    setMascotMood(
+      report.overall === 'error' ? 'error' : 'happy',
+      report.overall === 'error' ? 'Issues found — see fixes' : 'All key checks healthy!',
+      2600,
+    );
+  } finally {
+    btnAnalyzeLogs.disabled = false;
+    btnAnalyzeLogs.textContent = 'Analyze Logs';
+  }
+});
+
+btnExportDiag.addEventListener('click', async () => {
+  btnExportDiag.disabled = true;
+  try {
+    await api.exportDiagnostics();
+    setMascotMood('happy', 'Report copied to clipboard', 1800);
+  } finally {
+    btnExportDiag.disabled = false;
+  }
+});
 
 function setState(next: SessionState): void {
   sessionState = next;
@@ -702,12 +853,14 @@ btnMute.addEventListener('click', async () => {
   updateMuteUi();
 });
 
-const clearLogs = () => {
-  logList.innerHTML = '<div class="log-empty">Log cleared.</div>';
+const clearLogs = async () => {
+  await api.clearLogs();
+  allLogs = [];
+  renderFilteredLogs();
   logListMini.innerHTML = '<div class="empty-state"><p>Ready for your next command.</p></div>';
 };
-btnClearLog.addEventListener('click', clearLogs);
-btnClearLogMini.addEventListener('click', clearLogs);
+btnClearLog.addEventListener('click', () => void clearLogs());
+btnClearLogMini.addEventListener('click', () => void clearLogs());
 
 btnToggleHub.addEventListener('click', async () => {
   try {
@@ -869,5 +1022,7 @@ void (async () => {
   updateTunnelUi(await api.getTunnelStatus());
   applyBrainUi(await api.getBrain());
   renderSkills(await api.listSkills());
+  allLogs = await api.listLogs();
+  renderFilteredLogs();
   setState('idle');
 })();

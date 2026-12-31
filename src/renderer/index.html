@@ -284,13 +284,39 @@
         </div>
       </section>
 
-      <!-- TAB: FULL ACTIVITY LOG -->
+      <!-- TAB: FULL ACTIVITY LOG & SELF-DIAGNOSTICS -->
       <section class="tab-view" id="tab-log">
         <div class="page-head">
-          <h2>Activity &amp; Command Log</h2>
-          <button class="btn ghost" id="btnClearLog">Clear Log</button>
+          <div>
+            <h2>Activity Log &amp; Auto-Diagnostics</h2>
+            <p class="muted">Logs persist across restarts (secrets auto-redacted). Analyze issues and apply one-click fixes.</p>
+          </div>
+          <div class="row-inline">
+            <button class="btn primary" id="btnAnalyzeLogs">Analyze Logs</button>
+            <button class="btn ghost" id="btnExportDiag">Export Report</button>
+            <button class="btn ghost" id="btnClearLog">Clear Log</button>
+          </div>
         </div>
+
+        <div class="glass-card diag-card" id="diagCard" hidden>
+          <div class="card-head">
+            <h2 id="diagHeadline">Diagnostics Report</h2>
+            <span class="chip-pill" id="diagOverallBadge">—</span>
+          </div>
+          <div class="diag-checks" id="diagChecks"></div>
+          <div class="diag-findings" id="diagFindings"></div>
+        </div>
+
         <div class="glass-card full-log-card">
+          <div class="log-toolbar">
+            <input id="logSearchInput" type="text" placeholder="Search logs…" />
+            <div class="filter-pills" id="logFilterPills">
+              <button type="button" class="fpill active" data-level="all">All</button>
+              <button type="button" class="fpill" data-level="cmd">Commands</button>
+              <button type="button" class="fpill" data-level="warn">Warnings</button>
+              <button type="button" class="fpill" data-level="error">Errors</button>
+            </div>
+          </div>
           <div class="log-list" id="logList">
             <div class="log-empty">Command Navi from this desktop or pair your phone.</div>
           </div>

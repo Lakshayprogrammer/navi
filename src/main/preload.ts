@@ -6,6 +6,8 @@ import type {
   BrainTestResult,
   ConnectedDevice,
   CursorPayload,
+  DiagnosticFixId,
+  DiagnosticsReportInfo,
   DisplaySourceInfo,
   FrameMeta,
   InkPayload,
@@ -83,6 +85,12 @@ const naviApi = {
   setMuted: (muted: boolean): void => ipcRenderer.send('session:muted', muted),
   log: (level: LogEntry['level'], title: string, detail?: string): void =>
     ipcRenderer.send('log:push', { level, title, detail }),
+  listLogs: (): Promise<LogEntry[]> => ipcRenderer.invoke('logs:list'),
+  clearLogs: (): Promise<void> => ipcRenderer.invoke('logs:clear'),
+  analyzeLogs: (): Promise<DiagnosticsReportInfo> => ipcRenderer.invoke('diag:analyze'),
+  runDiagnosticFix: (fixId: DiagnosticFixId): Promise<{ ok: boolean; message: string }> =>
+    ipcRenderer.invoke('diag:fix', fixId),
+  exportDiagnostics: (): Promise<{ ok: boolean; text: string }> => ipcRenderer.invoke('diag:export'),
 
   // Overlay actions
   overlayStop: (): void => ipcRenderer.send('overlay:stop'),
