@@ -2,6 +2,7 @@ import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
 
 export interface VoiceCallbacks {
   onStatus: (status: 'idle' | 'listening' | 'error', detail?: string) => void;
+  onHearing?: (partial: string) => void;
   onTranscript: (text: string, confidence: number) => void;
 }
 
@@ -27,32 +28,31 @@ try {
 
   $engine = New-Object System.Speech.Recognition.SpeechRecognitionEngine($recInfo)
   $engine.SetInputToDefaultAudioDevice()
-  $engine.EndSilenceTimeout = [TimeSpan]::FromMilliseconds(650)
-  $engine.EndSilenceTimeoutAmbiguous = [TimeSpan]::FromMilliseconds(800)
-  $engine.BabbleTimeout = [TimeSpan]::FromSeconds(6)
+  # Tuned for accurate full-sentence commands (emails, chats, search queries)
+  $engine.EndSilenceTimeout = [TimeSpan]::FromMilliseconds(850)
+  $engine.EndSilenceTimeoutAmbiguous = [TimeSpan]::FromMilliseconds(1050)
+  $engine.BabbleTimeout = [TimeSpan]::FromSeconds(10)
 
-  # High-accuracy command grammar loaded BEFORE dictation so common actions snap accurately!
+  # 1. Exact command grammar (highest priority)
   $phrases = New-Object System.Speech.Recognition.Choices
   $cmdList = @(
     'navi', 'hey navi', 'hay navi', 'ok navi', 'okay navi', 'hello navi', 'hi navi',
-    'yo navi', 'listen navi', 'wake up navi', 'good morning navi', 'good evening navi',
+    'yo navi', 'listen navi', 'wake up navi', 'good morning navi', 'good afternoon navi', 'good evening navi',
     'are you there', 'are you there navi',
-    'hello', 'hi', 'hey', 'thank you', 'help', 'status',
-    'what time is it', 'what date is it', 'screenshot', 'refresh preview',
+    'hello', 'hi', 'hey', 'thank you', 'thanks', 'help', 'status', 'tasks', 'skills',
+    'what time is it', 'what date is it', 'what is on my screen', 'screenshot', 'refresh preview',
     'scroll down', 'scroll up', 'page down', 'page up', 'go to top', 'go to bottom',
     'pause', 'resume', 'pause video', 'resume video', 'play pause',
     'next song', 'next video', 'previous song', 'previous video',
-    'volume up', 'volume down', 'mute audio', 'unmute audio', 'louder', 'quieter',
+    'volume up', 'volume down', 'turn up volume', 'turn down volume', 'mute audio', 'unmute audio', 'louder', 'quieter',
     'fullscreen', 'exit fullscreen',
     'new tab', 'close tab', 'next tab', 'previous tab', 'refresh page', 'reload',
     'go back', 'go forward', 'address bar',
     'copy', 'paste', 'cut', 'undo', 'redo', 'select all', 'save', 'press enter', 'enter', 'escape',
+    'send it', 'paste and send', 'reply mail', 'reply email', 'check mail', 'check email', 'open inbox', 'unread mail',
     'switch window', 'minimize window', 'maximize window', 'show desktop', 'close window',
-    'open youtube', 'open github', 'open gmail', 'open google', 'open chatgpt',
-    'open whatsapp', 'open notepad', 'open calculator', 'open explorer',
-    'open downloads', 'open desktop', 'open documents', 'open navi folder',
-    'open settings', 'open chrome', 'open edge', 'open code', 'open terminal',
-    'notes', 'list notes', 'clear notes'
+    'clear annotations', 'clear memory', 'clear notes', 'notes', 'list notes',
+    'work mode', 'focus mode', 'music mode', 'meeting prep', 'morning briefing', 'research mode'
   )
   foreach ($p in $cmdList) { $phrases.Add($p) }
   $cmdBuilder = New-Object System.Speech.Recognition.GrammarBuilder
@@ -61,25 +61,63 @@ try {
   $cmdGrammar = New-Object System.Speech.Recognition.Grammar($cmdBuilder)
   $cmdGrammar.Name = 'NaviCommands'
   $cmdGrammar.Weight = 1.0
-  $cmdGrammar.Priority = 10
+  $cmdGrammar.Priority = 12
   $engine.LoadGrammar($cmdGrammar)
-  $customGrammar = $null
 
+  # 2. Structured verb + target grammar (open/close apps & sites reliably!)
+  $openCloseVerbs = New-Object System.Speech.Recognition.Choices
+  foreach ($v in @('open', 'launch', 'start', 'go to', 'close', 'quit', 'exit', 'hay navi open', 'hey navi open', 'ok navi open', 'hello navi open', 'hay navi close', 'hey navi close', 'ok navi close', 'hello navi close')) {
+    $openCloseVerbs.Add($v)
+  }
+  $targets = New-Object System.Speech.Recognition.Choices
+  foreach ($t in @(
+    'youtube', 'github', 'gmail', 'mail', 'email', 'inbox', 'outlook', 'google', 'chatgpt',
+    'whatsapp', 'whatsapp web', 'linkedin', 'reddit', 'instagram', 'facebook', 'twitter', 'netflix',
+    'calendar', 'drive', 'docs', 'sheets', 'slides', 'maps', 'translate', 'notion', 'slack', 'figma',
+    'amazon', 'flipkart', 'spotify', 'discord', 'telegram', 'zoom', 'teams',
+    'notepad', 'calculator', 'explorer', 'file explorer', 'paint', 'task manager',
+    'terminal', 'powershell', 'cmd', 'settings', 'vs code', 'vscode', 'code',
+    'chrome', 'edge', 'firefox', 'brave', 'word', 'excel', 'powerpoint', 'clock', 'camera', 'snipping tool',
+    'downloads', 'desktop', 'documents', 'pictures', 'music', 'videos', 'navi folder', 'tab', 'window'
+  )) {
+    $targets.Add($t)
+  }
+  $ocBuilder = New-Object System.Speech.Recognition.GrammarBuilder
+  $ocBuilder.Culture = $recInfo.Culture
+  $ocBuilder.Append($openCloseVerbs)
+  $ocBuilder.Append($targets)
+  $ocGrammar = New-Object System.Speech.Recognition.Grammar($ocBuilder)
+  $ocGrammar.Name = 'NaviOpenClose'
+  $ocGrammar.Weight = 1.0
+  $ocGrammar.Priority = 11
+  $engine.LoadGrammar($ocGrammar)
+
+  # 3. Free dictation grammar (for searches, songs, chats, emails, notes, AI questions)
   $dictation = New-Object System.Speech.Recognition.DictationGrammar
   $dictation.Name = 'Dictation'
-  $dictation.Weight = 0.6
+  $dictation.Weight = 0.65
   $engine.LoadGrammar($dictation)
 
+  $customGrammar = $null
   $listening = $false
   $wantListening = $false
   $isSpeaking = $false
+
+  # Live partial transcript while user is speaking!
+  Register-ObjectEvent -InputObject $engine -EventName SpeechHypothesized -Action {
+    if ($isSpeaking) { return }
+    $res = $Event.SourceEventArgs.Result
+    if ($null -eq $res -or [string]::IsNullOrWhiteSpace($res.Text)) { return }
+    $obj = @{ type = 'hearing'; text = $res.Text.Trim() } | ConvertTo-Json -Compress
+    [Console]::Out.WriteLine($obj)
+  } | Out-Null
 
   Register-ObjectEvent -InputObject $engine -EventName SpeechRecognized -Action {
     if ($isSpeaking) { return }
     $res = $Event.SourceEventArgs.Result
     if ($null -eq $res -or [string]::IsNullOrWhiteSpace($res.Text)) { return }
     $gName = if ($res.Grammar) { $res.Grammar.Name } else { '' }
-    $minConf = if ($gName -eq 'NaviCommands') { 0.30 } else { 0.42 }
+    $minConf = if ($gName -eq 'NaviCommands' -or $gName -eq 'NaviOpenClose') { 0.32 } else { 0.40 }
     if ($res.Confidence -lt $minConf) { return }
     $clean = $res.Text.Trim().TrimEnd('.', '?', '!')
     if (-not $clean) { return }
@@ -94,7 +132,6 @@ try {
 
   Register-ObjectEvent -InputObject $synth -EventName SpeakCompleted -Action {
     $isSpeaking = $false
-    # Resume listening after brief echo settle
     if ($wantListening -and -not $listening) {
       Start-Sleep -Milliseconds 180
       try {
@@ -132,7 +169,6 @@ try {
         'speak' {
           $msg = [string]$cmd.text
           if (-not [string]::IsNullOrWhiteSpace($msg)) {
-            # Pause mic while Navi speaks so it never triggers itself!
             if ($listening) {
               try { $engine.RecognizeAsyncCancel() } catch {}
               $listening = $false
@@ -161,7 +197,7 @@ try {
             $customGrammar = New-Object System.Speech.Recognition.Grammar($cb)
             $customGrammar.Name = 'NaviCommands'
             $customGrammar.Weight = 1.0
-            $customGrammar.Priority = 12
+            $customGrammar.Priority = 14
             $engine.LoadGrammar($customGrammar)
           }
         }
@@ -258,6 +294,8 @@ export class WindowsVoiceEngine {
             } else if (msg.type === 'status') {
               this.listening = msg.state === 'listening';
               this.callbacks.onStatus(this.listening ? 'listening' : 'idle');
+            } else if (msg.type === 'hearing' && msg.text) {
+              this.callbacks.onHearing?.(msg.text);
             } else if (msg.type === 'heard' && msg.text) {
               this.callbacks.onTranscript(msg.text, typeof msg.confidence === 'number' ? msg.confidence : 0);
             } else if (msg.type === 'error') {
@@ -265,7 +303,7 @@ export class WindowsVoiceEngine {
               done(false);
             }
           } catch {
-            // ignore non-JSON output from PowerShell
+            // ignore non-JSON output
           }
         }
       });

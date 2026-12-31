@@ -16,6 +16,8 @@ export interface LocalAssistantDeps {
   captureScreen?: () => Promise<string | null>;
   openExternal: (url: string) => Promise<void>;
   openPath?: (targetPath: string) => Promise<string>;
+  copyToClipboard?: (text: string) => void;
+  closeProcess?: (imageName: string) => Promise<boolean>;
   refreshPreview: () => Promise<void>;
   dispatchDesktop: (method: string, params: Record<string, unknown>) => Promise<boolean>;
   onLabel: (text: string) => void;
@@ -38,53 +40,91 @@ interface AppTarget {
   cmd: string;
   args: string[];
   url?: string;
+  processName?: string;
 }
 
+// Strict allowlist for opening AND safely closing Windows apps (no arbitrary shell execution!)
 const WIN_APPS: Record<string, AppTarget> = {
-  notepad: { cmd: 'notepad.exe', args: [] },
-  calculator: { cmd: 'calc.exe', args: [] },
-  calc: { cmd: 'calc.exe', args: [] },
+  notepad: { cmd: 'notepad.exe', args: [], processName: 'notepad.exe' },
+  calculator: { cmd: 'calc.exe', args: [], processName: 'CalculatorApp.exe' },
+  calc: { cmd: 'calc.exe', args: [], processName: 'CalculatorApp.exe' },
   explorer: { cmd: 'explorer.exe', args: [] },
   'file explorer': { cmd: 'explorer.exe', args: [] },
   files: { cmd: 'explorer.exe', args: [] },
-  paint: { cmd: 'mspaint.exe', args: [] },
-  taskmgr: { cmd: 'taskmgr.exe', args: [] },
-  'task manager': { cmd: 'taskmgr.exe', args: [] },
-  terminal: { cmd: 'wt.exe', args: [] },
-  powershell: { cmd: 'powershell.exe', args: ['-NoExit'] },
-  cmd: { cmd: 'cmd.exe', args: [] },
-  settings: { cmd: '', args: [], url: 'ms-settings:' },
-  vscode: { cmd: 'code', args: [] },
-  'vs code': { cmd: 'code', args: [] },
-  code: { cmd: 'code', args: [] },
-  chrome: { cmd: 'cmd.exe', args: ['/c', 'start', '', 'chrome'] },
-  edge: { cmd: 'cmd.exe', args: ['/c', 'start', '', 'msedge'] },
+  paint: { cmd: 'mspaint.exe', args: [], processName: 'mspaint.exe' },
+  taskmgr: { cmd: 'taskmgr.exe', args: [], processName: 'Taskmgr.exe' },
+  'task manager': { cmd: 'taskmgr.exe', args: [], processName: 'Taskmgr.exe' },
+  terminal: { cmd: 'wt.exe', args: [], processName: 'WindowsTerminal.exe' },
+  powershell: { cmd: 'powershell.exe', args: ['-NoExit'], processName: 'powershell.exe' },
+  cmd: { cmd: 'cmd.exe', args: [], processName: 'cmd.exe' },
+  settings: { cmd: '', args: [], url: 'ms-settings:', processName: 'SystemSettings.exe' },
+  vscode: { cmd: 'code', args: [], processName: 'Code.exe' },
+  'vs code': { cmd: 'code', args: [], processName: 'Code.exe' },
+  code: { cmd: 'code', args: [], processName: 'Code.exe' },
+  chrome: { cmd: 'cmd.exe', args: ['/c', 'start', '', 'chrome'], processName: 'chrome.exe' },
+  edge: { cmd: 'cmd.exe', args: ['/c', 'start', '', 'msedge'], processName: 'msedge.exe' },
+  firefox: { cmd: 'cmd.exe', args: ['/c', 'start', '', 'firefox'], processName: 'firefox.exe' },
+  brave: { cmd: 'cmd.exe', args: ['/c', 'start', '', 'brave'], processName: 'brave.exe' },
+  spotify: { cmd: 'cmd.exe', args: ['/c', 'start', '', 'spotify:'], processName: 'Spotify.exe' },
+  discord: { cmd: 'cmd.exe', args: ['/c', 'start', '', 'discord:'], processName: 'Discord.exe' },
+  telegram: { cmd: 'cmd.exe', args: ['/c', 'start', '', 'tg:'], processName: 'Telegram.exe' },
+  whatsapp: { cmd: 'cmd.exe', args: ['/c', 'start', '', 'whatsapp:'], processName: 'WhatsApp.exe' },
+  'whatsapp desktop': { cmd: 'cmd.exe', args: ['/c', 'start', '', 'whatsapp:'], processName: 'WhatsApp.exe' },
+  word: { cmd: 'cmd.exe', args: ['/c', 'start', '', 'winword'], processName: 'WINWORD.EXE' },
+  excel: { cmd: 'cmd.exe', args: ['/c', 'start', '', 'excel'], processName: 'EXCEL.EXE' },
+  powerpoint: { cmd: 'cmd.exe', args: ['/c', 'start', '', 'powerpnt'], processName: 'POWERPNT.EXE' },
+  outlook: { cmd: 'cmd.exe', args: ['/c', 'start', '', 'outlook'], processName: 'OUTLOOK.EXE' },
+  zoom: { cmd: 'cmd.exe', args: ['/c', 'start', '', 'zoommtg:'], processName: 'Zoom.exe' },
+  teams: { cmd: 'cmd.exe', args: ['/c', 'start', '', 'msteams:'], processName: 'ms-teams.exe' },
+  clock: { cmd: '', args: [], url: 'ms-clock:' },
+  camera: { cmd: '', args: [], url: 'microsoft.windows.camera:', processName: 'WindowsCamera.exe' },
+  'snipping tool': { cmd: '', args: [], url: 'ms-screenclip:' },
 };
 
 const SITE_SHORTCUTS: Record<string, string> = {
   youtube: 'https://www.youtube.com',
   github: 'https://github.com',
-  gmail: 'https://mail.google.com',
+  gmail: 'https://mail.google.com/mail/u/0/#inbox',
+  mail: 'https://mail.google.com/mail/u/0/#inbox',
+  email: 'https://mail.google.com/mail/u/0/#inbox',
+  inbox: 'https://mail.google.com/mail/u/0/#inbox',
+  'outlook web': 'https://outlook.live.com/mail/',
   chatgpt: 'https://chatgpt.com',
   google: 'https://www.google.com',
   calendar: 'https://calendar.google.com',
   drive: 'https://drive.google.com',
   docs: 'https://docs.google.com',
-  whatsapp: 'https://web.whatsapp.com',
+  sheets: 'https://sheets.google.com',
+  slides: 'https://slides.google.com',
+  'whatsapp web': 'https://web.whatsapp.com',
   linkedin: 'https://www.linkedin.com',
   reddit: 'https://www.reddit.com',
+  instagram: 'https://www.instagram.com',
+  facebook: 'https://www.facebook.com',
+  twitter: 'https://x.com',
+  x: 'https://x.com',
+  netflix: 'https://www.netflix.com',
+  'spotify web': 'https://open.spotify.com',
+  amazon: 'https://www.amazon.in',
+  flipkart: 'https://www.flipkart.com',
+  maps: 'https://maps.google.com',
+  translate: 'https://translate.google.com',
+  notion: 'https://www.notion.so',
+  slack: 'https://app.slack.com',
+  figma: 'https://www.figma.com',
 };
 
 const HELP_TEXT = [
-  'Train Navi: teach <trigger> => <step 1>; <step 2>  |  tasks / skills  |  forget <trigger>',
-  'Apps/Sites/Folders: open youtube | open navi folder | open downloads | open notepad',
-  'Media: play <song> | pause | resume | next song | volume up/down | mute audio | fullscreen',
-  'Browser: new tab | close tab | next tab | refresh page | go back | scroll down/up | find <text>',
-  'Editing/Windows: copy | paste | cut | undo | redo | select all | save | enter | switch window | show desktop | minimize | maximize | close window',
-  'Work: search <query> | note <text> | notes | timer <N>s/<N>m | screenshot | status | time | date',
+  'Wake words: navi | hay navi | hey navi | ok navi | hello navi',
+  'Open/Close: open youtube/chrome/code/notepad/whatsapp/navi folder  |  close chrome/notepad/tab/window',
+  'Search: search <q> | search youtube/github/amazon/maps/gmail/drive/wiki for <q> | play <song>',
+  'Chat on your behalf: chat <msg> | whatsapp <phone>: <msg> | message <person> saying <msg> | send it',
+  'Mail & Replies: check mail | unread mail | reply mail <details> | email <addr> subject <s> body <b>',
+  'Train Navi: teach <phrase> => <step 1>; <step 2> | tasks | forget <phrase>',
+  'Annotations: circle x,y,r [label] | highlight x,y,w,h [label] | arrow x1,y1,x2,y2 [label] | clear annotations',
+  'Media/Browser: pause | resume | next song | volume up/down | new tab | close tab | scroll down/up | copy | paste | save',
 ].join('\n');
 
-// Instant 1-phrase voice/text actions -> Windows keyboard/media/scroll dispatch
 const QUICK_KEYS: Record<string, { key: string; label: string }> = {
   pause: { key: 'media_play_pause', label: 'Play / Pause' },
   resume: { key: 'media_play_pause', label: 'Play / Pause' },
@@ -98,9 +138,12 @@ const QUICK_KEYS: Record<string, { key: string; label: string }> = {
   'previous video': { key: 'media_prev', label: 'Previous track' },
   'prev song': { key: 'media_prev', label: 'Previous track' },
   'volume up': { key: 'volume_up', label: 'Volume up' },
+  'turn up volume': { key: 'volume_up', label: 'Volume up' },
   louder: { key: 'volume_up', label: 'Volume up' },
   'volume down': { key: 'volume_down', label: 'Volume down' },
+  'turn down volume': { key: 'volume_down', label: 'Volume down' },
   quieter: { key: 'volume_down', label: 'Volume down' },
+  mute: { key: 'volume_mute', label: 'Toggled audio mute' },
   'mute audio': { key: 'volume_mute', label: 'Toggled audio mute' },
   'unmute audio': { key: 'volume_mute', label: 'Toggled audio mute' },
   'mute sound': { key: 'volume_mute', label: 'Toggled audio mute' },
@@ -153,11 +196,8 @@ async function fetchFirstYouTubeVideoUrl(query: string): Promise<string | null> 
     });
     if (!res.ok) return null;
     const html = await res.text();
-    // Match videoRenderer videoId (11-char ID) inside YouTube's initial results payload
     const match = /"videoRenderer":\{"videoId":"([A-Za-z0-9_-]{11})"/.exec(html);
-    if (match?.[1]) {
-      return `https://www.youtube.com/watch?v=${match[1]}&autoplay=1`;
-    }
+    if (match?.[1]) return `https://www.youtube.com/watch?v=${match[1]}&autoplay=1`;
     const fallback = /"videoId":"([A-Za-z0-9_-]{11})"/.exec(html);
     return fallback?.[1] ? `https://www.youtube.com/watch?v=${fallback[1]}&autoplay=1` : null;
   } catch {
@@ -165,16 +205,26 @@ async function fetchFirstYouTubeVideoUrl(query: string): Promise<string | null> 
   }
 }
 
+function defaultCloseProcess(imageName: string): Promise<boolean> {
+  return new Promise((resolve) => {
+    const child = spawn('taskkill', ['/IM', imageName], { stdio: 'ignore', windowsHide: true });
+    child.on('close', (code) => resolve(code === 0));
+    child.on('error', () => resolve(false));
+  });
+}
+
 export class LocalAssistant {
   private readonly timers = new Set<NodeJS.Timeout>();
   private readonly userHome: string;
   private readonly ollamaUrl: string;
   private readonly resolveYouTubeVideo: (query: string) => Promise<string | null>;
+  private readonly closeProcess: (imageName: string) => Promise<boolean>;
 
   constructor(private readonly deps: LocalAssistantDeps) {
     this.userHome = deps.userHome ?? os.homedir();
     this.ollamaUrl = deps.ollamaUrl ?? 'http://127.0.0.1:11434';
     this.resolveYouTubeVideo = deps.resolveYouTubeVideo ?? fetchFirstYouTubeVideoUrl;
+    this.closeProcess = deps.closeProcess ?? defaultCloseProcess;
   }
 
   private respond(title: string, message: string, level: LogLevel = 'info', speak = true): LocalCommandResult {
@@ -215,17 +265,13 @@ export class LocalAssistant {
       music: path.join(this.userHome, 'Music'),
       videos: path.join(this.userHome, 'Videos'),
     };
-    if (clean in known && fs.existsSync(known[clean])) {
-      return known[clean];
-    }
+    if (clean in known && fs.existsSync(known[clean])) return known[clean];
 
     const roots = [known.desktop, known.documents, known.downloads, this.userHome];
     for (const root of roots) {
       if (!fs.existsSync(root)) continue;
       const direct = path.join(root, clean);
-      if (fs.existsSync(direct) && fs.statSync(direct).isDirectory()) {
-        return direct;
-      }
+      if (fs.existsSync(direct) && fs.statSync(direct).isDirectory()) return direct;
       try {
         const entries = fs.readdirSync(root, { withFileTypes: true });
         const found = entries.find((e) => e.isDirectory() && e.name.toLowerCase() === clean);
@@ -237,33 +283,13 @@ export class LocalAssistant {
     return null;
   }
 
-  private async tryOllama(prompt: string): Promise<string | null> {
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 3000);
+  private async draftWithBrain(instruction: string, fallbackText: string): Promise<string> {
+    if (!this.deps.brain) return fallbackText;
     try {
-      const tagsRes = await fetch(`${this.ollamaUrl}/api/tags`, { signal: controller.signal });
-      if (!tagsRes.ok) return null;
-      const tags = (await tagsRes.json()) as { models?: Array<{ name?: string }> };
-      const model = tags.models?.[0]?.name;
-      if (!model) return null;
-
-      const genRes = await fetch(`${this.ollamaUrl}/api/generate`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          model,
-          prompt: `You are Navi, a concise helpful desktop & phone work assistant. Reply in 1-2 short sentences.\nUser: ${prompt}\nNavi:`,
-          stream: false,
-        }),
-        signal: AbortSignal.timeout(20_000),
-      });
-      if (!genRes.ok) return null;
-      const data = (await genRes.json()) as { response?: string };
-      return data.response?.trim() || null;
+      const res = await this.deps.brain.think(instruction, { guideOnly: true });
+      return res?.reply?.trim() || fallbackText;
     } catch {
-      return null;
-    } finally {
-      clearTimeout(timer);
+      return fallbackText;
     }
   }
 
@@ -276,7 +302,7 @@ export class LocalAssistant {
     const cleanedRaw = rawText.trim().replace(/[.!?]+$/, '').trim();
     const cleanedLower = cleanedRaw.toLowerCase();
 
-    // Standalone wake-word / greeting ("navi", "hay navi", "hey navi", "ok navi", "hello navi", etc.)
+    // Standalone wake-word / greeting
     if (
       /^(?:(?:hey|hay|hi|hello|helo|hlo|ok|okay|yo|listen|wake\s+up|good\s+(?:morning|afternoon|evening))\s+)?navi$/.test(
         cleanedLower,
@@ -287,26 +313,42 @@ export class LocalAssistant {
       return this.respond('Navi', "Yes, I'm listening! What can I do for you?", 'info', true);
     }
 
-    const text = cleanedRaw
+    // Normalize common voice mishearings
+    let text = cleanedRaw
       .replace(
         /^(?:(?:hey|hay|ok|okay|hello|hi|helo|hlo|yo|listen|wake\s+up|good\s+(?:morning|afternoon|evening))\s+)?navi[,:\s]+/i,
         '',
       )
       .replace(/\s+(?:please|for me)[.!?]*$/i, '')
+      .replace(/^clothes\s+/i, 'close ')
+      .replace(/^open\s+my\s+/i, 'open ')
+      .replace(/^check\s+(?:my\s+)?(?:e?mails?|inbox)$/i, 'open gmail')
+      .replace(/^unread\s+(?:e?mails?|mail)$/i, 'unread mail')
       .replace(/[.!?]+$/, '')
       .trim();
+
     if (!text) return { ok: false, message: 'Empty command.' };
     if (depth > 3) return this.respond('Navi', 'Stopped recursive task loop.', 'warn');
 
     const lower = text.toLowerCase();
     const tag = source === 'phone' ? '[Phone]' : '[Desktop]';
 
-    // Interrupt previous speech immediately on any new top-level command (Skydive barge-in!)
-    if (depth === 0) {
-      this.deps.onInterrupt?.();
+    if (depth === 0) this.deps.onInterrupt?.();
+
+    // Safe confirm-to-send shortcut (pastes drafted chat/email & hits Enter when Control is enabled!)
+    if (lower === 'send it' || lower === 'paste and send') {
+      await this.deps.dispatchDesktop('press_key', { key: 'ctrl+v' });
+      const ok = await this.deps.dispatchDesktop('press_key', { key: 'enter' });
+      return this.respond(`${tag} Sent`, ok ? 'Pasted draft and pressed Enter.' : 'Enable Allow Control to send.');
     }
 
-    // Skydive-style screen annotations (always safe, display-only!)
+    // Unread Gmail shortcut
+    if (lower === 'unread mail') {
+      await this.deps.openExternal('https://mail.google.com/mail/u/0/#search/is%3Aunread');
+      return this.respond(`${tag} Unread Mail`, 'Opening unread emails in Gmail.');
+    }
+
+    // Skydive-style screen annotations
     if (lower === 'clear annotations' || lower === 'clear screen' || lower === 'clear ink' || lower === 'clear drawings') {
       this.deps.onAnnotate?.({ kind: 'clear' });
       this.deps.onLog('info', `${tag} Cleared screen annotations`);
@@ -361,7 +403,7 @@ export class LocalAssistant {
       return { ok: true, message: label ? `Pointed to ${label}` : 'Drew arrow on screen' };
     }
 
-    // Teach / list / forget custom multi-step tasks
+    // Custom trained multi-step tasks
     if (this.deps.skillStore) {
       const teachMatch = /^(?:teach|train)\s+(.+?)\s*(?:=>|->|:)\s*(.+)$/i.exec(text);
       if (teachMatch) {
@@ -398,7 +440,6 @@ export class LocalAssistant {
         return this.respond('Navi', `No trained task named "${target}".`, 'warn');
       }
 
-      // Execute matching custom trained task!
       const matched = this.deps.skillStore.match(text);
       if (matched) {
         this.deps.onLog('info', `${tag} Running task "${matched.trigger}"`, matched.steps.join(' → '));
@@ -417,12 +458,99 @@ export class LocalAssistant {
       }
     }
 
-    // Instant 1-phrase desktop/browser/media actions (respecting read-only toggle!)
+    // Instant 1-phrase keys (media, browser, editing, window controls)
     if (lower in QUICK_KEYS) {
       const act = QUICK_KEYS[lower];
       const ok = await this.deps.dispatchDesktop('press_key', { key: act.key });
       this.deps.onLabel(act.label);
       return { ok, message: act.label };
+    }
+
+    // Close specific apps safely (strict allowlist!)
+    const closeMatch = /^(?:close|quit|exit)\s+(.+)$/i.exec(text);
+    if (closeMatch) {
+      const targetKey = closeMatch[1].trim().toLowerCase();
+      if (targetKey === 'tab') {
+        await this.deps.dispatchDesktop('press_key', { key: 'ctrl+w' });
+        return this.respond(`${tag} Closed tab`, 'Closed active tab.');
+      }
+      if (targetKey === 'window' || targetKey === 'app') {
+        await this.deps.dispatchDesktop('press_key', { key: 'alt+f4' });
+        return this.respond(`${tag} Closed window`, 'Closed active window.');
+      }
+      const appTarget = WIN_APPS[targetKey];
+      if (appTarget?.processName) {
+        const ok = await this.closeProcess(appTarget.processName);
+        return this.respond(
+          `${tag} Close ${targetKey}`,
+          ok ? `Closed ${targetKey}.` : `${targetKey} is not running or could not be closed.`,
+          ok ? 'info' : 'warn',
+        );
+      }
+      return this.respond('Navi', `I can't safely close "${targetKey}". Try "close chrome", "close notepad", or "close window".`, 'warn');
+    }
+
+    // WhatsApp direct chat composer (pre-filled, safe!)
+    const waMatch = /^whatsapp\s+(\+?\d[\d\s-]{6,16})\s*[:,-]?\s+(.+)$/i.exec(text);
+    if (waMatch) {
+      const phone = waMatch[1].replace(/\D/g, '');
+      const msg = waMatch[2].trim();
+      this.deps.copyToClipboard?.(msg);
+      await this.deps.openExternal(`https://web.whatsapp.com/send?phone=${phone}&text=${encodeURIComponent(msg)}`);
+      return this.respond(
+        `${tag} WhatsApp ready`,
+        `Opened WhatsApp chat for ${phone} with your message pre-filled. Say "send it" to confirm.`,
+      );
+    }
+
+    // Chat / message reply on user's behalf (drafts + copies to clipboard — safe confirm before send!)
+    const chatMatch = /^(?:reply\s+chat|chat\s+as\s+me|chat|message)\s+(.+)$/i.exec(text);
+    if (chatMatch) {
+      const reqText = chatMatch[1].trim();
+      const draft = await this.draftWithBrain(
+        `Draft ONE short, natural, friendly chat reply on the user's behalf for this instruction. Output only the message text in reply, no quotes.\nInstruction: ${reqText}`,
+        reqText,
+      );
+      this.deps.copyToClipboard?.(draft);
+      return this.respond(
+        `${tag} Chat draft copied`,
+        `${draft}\n(Copied to clipboard — press Ctrl+V or say "send it" in the chat.)`,
+      );
+    }
+
+    // Email compose with explicit address: "email boss@co.com subject Leave body I need tomorrow off"
+    const emailFullMatch = /^(?:email|mail)\s+([^\s@]+@[^\s@]+\.[^\s@]+)(?:\s+subject\s+(.+?))?(?:\s+body\s+(.+))?$/i.exec(
+      text,
+    );
+    if (emailFullMatch) {
+      const to = emailFullMatch[1];
+      const subject = (emailFullMatch[2] ?? 'Quick note').trim();
+      const rawBody = (emailFullMatch[3] ?? '').trim();
+      const body = rawBody
+        ? await this.draftWithBrain(
+            `Write a brief polite email body for the user based on: "${rawBody}". Plain text only.`,
+            rawBody,
+          )
+        : '';
+      if (body) this.deps.copyToClipboard?.(body);
+      const url = `https://mail.google.com/mail/?view=cm&to=${encodeURIComponent(to)}&su=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}`;
+      await this.deps.openExternal(url);
+      return this.respond(`${tag} Email draft ready`, `Opened Gmail draft to ${to}. Review and click Send.`);
+    }
+
+    // Draft email or reply to currently open email on user's behalf (copies draft safely!)
+    const replyMailMatch = /^(?:reply\s+(?:to\s+)?(?:e?mail|message)|draft\s+(?:e?mail|mail))\s+(.+)$/i.exec(text);
+    if (replyMailMatch) {
+      const details = replyMailMatch[1].trim();
+      const draft = await this.draftWithBrain(
+        `Write a concise, polite, professional email reply on the user's behalf based on this instruction. Return plain message text in reply.\nInstruction: ${details}`,
+        `Hi,\n\n${details}\n\nBest regards,`,
+      );
+      this.deps.copyToClipboard?.(draft);
+      return this.respond(
+        `${tag} Email reply copied`,
+        `${draft}\n(Copied to clipboard — paste in Gmail with Ctrl+V, review, and send.)`,
+      );
     }
 
     // Smooth scrolling (Windows wheel notch = 120 units)
@@ -437,9 +565,9 @@ export class LocalAssistant {
       return { ok, message: 'Scrolled up' };
     }
 
-    // Conversational greetings & identity
+    // Conversational greetings
     if (/^(hi|hello|hey|yo|good morning|good afternoon|good evening|hlo|helo)$/.test(lower)) {
-      return this.respond('Navi', 'Hi! I am Navi. Try "play ...", "scroll down", "new tab", "open navi folder", or "help".');
+      return this.respond('Navi', 'Hi! I am Navi. Say "open youtube", "close notepad", "search ...", "reply mail ...", or "help".');
     }
     if (/how are you|how's it going/.test(lower)) {
       return this.respond('Navi', "I'm ready to help! What should we do?");
@@ -451,7 +579,7 @@ export class LocalAssistant {
       return this.respond('Navi', "You're welcome!");
     }
 
-    // Time & date
+    // Time, date, system info
     if (/what(?:'s| is)?(?: the)? time|current time|^time$/.test(lower)) {
       return this.respond('Navi', `It is ${new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}.`);
     }
@@ -461,8 +589,6 @@ export class LocalAssistant {
         `Today is ${new Date().toLocaleDateString([], { weekday: 'long', month: 'long', day: 'numeric', year: 'numeric' })}.`,
       );
     }
-
-    // System info
     if (/system info|ram|memory|cpu/.test(lower)) {
       const freeGb = (os.freemem() / 1024 ** 3).toFixed(1);
       const totalGb = (os.totalmem() / 1024 ** 3).toFixed(1);
@@ -472,17 +598,15 @@ export class LocalAssistant {
     if (lower === 'help' || lower === '?' || lower === 'commands') {
       return this.respond('Navi Commands', HELP_TEXT, 'info', false);
     }
-
     if (lower === 'status') {
       return this.respond('Navi Status', this.deps.getStatusSummary());
     }
-
     if (lower === 'screenshot' || lower === 'preview' || lower === 'refresh' || lower === 'refresh preview') {
       await this.deps.refreshPreview();
       return this.respond(`${tag} Preview`, 'Desktop preview refreshed and sent to phone.');
     }
 
-    // Notes
+    // Notes & memory
     if (lower === 'notes' || lower === 'list notes' || lower === 'show notes') {
       const notes = this.readNotes();
       const body = notes.length
@@ -490,17 +614,14 @@ export class LocalAssistant {
         : 'No saved notes yet. Say or type "note <text>".';
       return this.respond(`Notes (${notes.length})`, body, 'info', notes.length === 0);
     }
-
     if (lower === 'clear memory' || lower === 'reset memory' || lower === 'forget chat') {
       this.deps.brain?.clearMemory();
       return this.respond('Navi Brain', 'Conversation memory cleared.');
     }
-
     if (lower === 'clear notes') {
       this.writeNotes([]);
       return this.respond('Navi', 'Cleared all saved notes.');
     }
-
     const noteMatch = /^(?:note|remember|save note)\s+(.+)$/i.exec(text);
     if (noteMatch) {
       const content = noteMatch[1].trim();
@@ -518,7 +639,6 @@ export class LocalAssistant {
       const isMin = unit.startsWith('m');
       const ms = Math.min(amount * (isMin ? 60_000 : 1000), 6 * 60 * 60_000);
       if (ms <= 0) return this.respond('Navi', 'Timer duration must be positive.', 'warn');
-
       const label = `${amount} ${isMin ? (amount === 1 ? 'minute' : 'minutes') : amount === 1 ? 'second' : 'seconds'}`;
       const handle = setTimeout(() => {
         this.timers.delete(handle);
@@ -529,7 +649,7 @@ export class LocalAssistant {
       return this.respond(`${tag} Timer started`, `Timer set for ${label}.`);
     }
 
-    // Find on page (Ctrl+F + type query)
+    // Find on page
     const findMatch = /^find\s+(.+)$/i.exec(text);
     if (findMatch) {
       const q = findMatch[1].trim();
@@ -538,7 +658,28 @@ export class LocalAssistant {
       return { ok, message: `Searching page for "${q}"` };
     }
 
-    // Play on YouTube — auto-resolves the #1 video so it plays directly!
+    // Multi-site search
+    const siteSearchMatch = /^search\s+(youtube|github|amazon|maps|gmail|mail|drive|wikipedia|wiki)\s+(?:for\s+)?(.+)$/i.exec(
+      text,
+    );
+    if (siteSearchMatch) {
+      const site = siteSearchMatch[1].toLowerCase();
+      const q = siteSearchMatch[2].trim();
+      const urlMap: Record<string, string> = {
+        youtube: `https://www.youtube.com/results?search_query=${encodeURIComponent(q)}`,
+        github: `https://github.com/search?q=${encodeURIComponent(q)}`,
+        amazon: `https://www.amazon.in/s?k=${encodeURIComponent(q)}`,
+        maps: `https://www.google.com/maps/search/${encodeURIComponent(q)}`,
+        gmail: `https://mail.google.com/mail/u/0/#search/${encodeURIComponent(q)}`,
+        mail: `https://mail.google.com/mail/u/0/#search/${encodeURIComponent(q)}`,
+        drive: `https://drive.google.com/drive/search?q=${encodeURIComponent(q)}`,
+        wikipedia: `https://en.wikipedia.org/wiki/Special:Search?search=${encodeURIComponent(q)}`,
+        wiki: `https://en.wikipedia.org/wiki/Special:Search?search=${encodeURIComponent(q)}`,
+      };
+      await this.deps.openExternal(urlMap[site]);
+      return this.respond(`${tag} Search ${site}`, `Searching ${site} for ${q}.`);
+    }
+
     const playMatch = /^play\s+(.+)$/i.exec(text);
     if (playMatch) {
       const q = playMatch[1].trim();
@@ -547,18 +688,19 @@ export class LocalAssistant {
         await this.deps.openExternal(watchUrl);
         return this.respond(`${tag} Playing`, `Playing ${q} on YouTube.`);
       }
-      const searchUrl = `https://www.youtube.com/results?search_query=${encodeURIComponent(q)}`;
-      await this.deps.openExternal(searchUrl);
+      await this.deps.openExternal(`https://www.youtube.com/results?search_query=${encodeURIComponent(q)}`);
       return this.respond(`${tag} YouTube`, `Searching YouTube for ${q}.`);
     }
 
-    // Web search
-    const searchMatch = /^(?:search|google)\s+(?:for\s+)?(.+)$/i.exec(text);
+    const searchMatch = /^(?:search|google|wiki|wikipedia)\s+(?:for\s+)?(.+)$/i.exec(text);
     if (searchMatch) {
       const q = searchMatch[1].trim();
-      const url = `https://www.google.com/search?q=${encodeURIComponent(q)}`;
+      const isWiki = /^wiki/i.test(text);
+      const url = isWiki
+        ? `https://en.wikipedia.org/wiki/Special:Search?search=${encodeURIComponent(q)}`
+        : `https://www.google.com/search?q=${encodeURIComponent(q)}`;
       await this.deps.openExternal(url);
-      return this.respond(`${tag} Web Search`, `Searching Google for ${q}.`);
+      return this.respond(`${tag} Search`, `Searching for ${q}.`);
     }
 
     // Open app, site, folder, or URL
@@ -573,8 +715,7 @@ export class LocalAssistant {
       }
 
       if (key in SITE_SHORTCUTS) {
-        const url = SITE_SHORTCUTS[key];
-        await this.deps.openExternal(url);
+        await this.deps.openExternal(SITE_SHORTCUTS[key]);
         return this.respond(`${tag} Opened ${key}`, `Opening ${key}.`);
       }
 
@@ -588,9 +729,7 @@ export class LocalAssistant {
             stdio: 'ignore',
             windowsHide: false,
           });
-          child.on('error', (err) => {
-            this.deps.onLog('warn', `Could not launch ${key}`, err.message);
-          });
+          child.on('error', (err) => this.deps.onLog('warn', `Could not launch ${key}`, err.message));
           child.unref();
         }
         return this.respond(`${tag} Opened ${key}`, `Opening ${key}.`);
@@ -612,15 +751,14 @@ export class LocalAssistant {
       }
 
       if (/^[a-z0-9-]+(\.[a-z0-9-]+)+(\/.*)?$/i.test(rawTarget)) {
-        const url = `https://${rawTarget}`;
-        await this.deps.openExternal(url);
+        await this.deps.openExternal(`https://${rawTarget}`);
         return this.respond(`${tag} Opened URL`, `Opening ${rawTarget}`);
       }
 
       return this.respond('Navi', `I couldn't find "${rawTarget}".`, 'warn');
     }
 
-    // Direct desktop automation commands (still gated by read-only mode in DesktopAdapter!)
+    // Direct desktop input commands
     const moveMatch = /^move\s+(\d+)\s*,\s*(\d+)$/i.exec(text);
     if (moveMatch) {
       const ok = await this.deps.dispatchDesktop('skydive_cursor', {
@@ -629,7 +767,6 @@ export class LocalAssistant {
       });
       return { ok, message: ok ? 'Cursor moved on overlay' : 'Move failed' };
     }
-
     const clickMatch = /^(click|rightclick)\s+(\d+)\s*,\s*(\d+)$/i.exec(text);
     if (clickMatch) {
       const button = clickMatch[1].toLowerCase() === 'rightclick' ? 'right' : 'left';
@@ -640,19 +777,16 @@ export class LocalAssistant {
       });
       return { ok, message: ok ? `Processed ${button} click` : 'Click failed' };
     }
-
     const typeMatch = /^(?:type|write)\s+(.+)$/i.exec(text);
     if (typeMatch) {
       const ok = await this.deps.dispatchDesktop('type_text', { text: typeMatch[1] });
       return { ok, message: ok ? 'Typed text' : 'Type failed' };
     }
-
     const keyMatch = /^key\s+([a-z0-9_+]+)$/i.exec(text);
     if (keyMatch) {
       const ok = await this.deps.dispatchDesktop('press_key', { key: keyMatch[1] });
       return { ok, message: ok ? `Pressed ${keyMatch[1]}` : 'Key failed' };
     }
-
     const scrollMatch = /^scroll\s+(-?\d+)$/i.exec(text);
     if (scrollMatch) {
       const ok = await this.deps.dispatchDesktop('skydive_scroll', {
@@ -662,7 +796,7 @@ export class LocalAssistant {
       return { ok, message: ok ? 'Scrolled' : 'Scroll failed' };
     }
 
-    // Navi Brain (supports Vision + Ollama local, Gemini 2.5 Flash free, OpenRouter free, Groq, OpenAI, Custom)
+    // Navi Brain fallback for natural questions & smart multi-step actions
     if (this.deps.brain && depth === 0) {
       try {
         const cfg = this.deps.brain.getConfig();
@@ -696,19 +830,13 @@ export class LocalAssistant {
         }
       } catch (err) {
         this.deps.onThinking?.(false);
-        const msg = err instanceof Error ? err.message : String(err);
-        return this.respond('Navi Brain error', msg, 'warn', false);
-      }
-    } else if (!this.deps.brain && depth === 0) {
-      const aiReply = await this.tryOllama(text);
-      if (aiReply) {
-        return this.respond('Navi AI', aiReply, 'info', true);
+        return this.respond('Navi Brain error', err instanceof Error ? err.message : String(err), 'warn', false);
       }
     }
 
     return this.respond(
       'Navi',
-      `I heard "${text}". Connect a Brain (Ollama / Gemini / Groq / OpenAI) in the Navi Brain panel for full AI answers & smart actions.`,
+      `I heard "${text}". Try "help" for open, close, search, chat, and email reply commands.`,
       'info',
       true,
     );

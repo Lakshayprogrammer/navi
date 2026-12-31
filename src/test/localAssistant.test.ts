@@ -13,6 +13,8 @@ test('LocalAssistant runs zero-sign-in work commands, notes, search, open URL, a
   const notesPath = path.join(tmpDir, 'notes.json');
   const opened: string[] = [];
   const openedPaths: string[] = [];
+  const copied: string[] = [];
+  const closedProcs: string[] = [];
   const dispatched: Array<{ method: string; params: Record<string, unknown> }> = [];
   const labels: string[] = [];
   const replies: string[] = [];
@@ -29,6 +31,13 @@ test('LocalAssistant runs zero-sign-in work commands, notes, search, open URL, a
     openPath: async (p) => {
       openedPaths.push(p);
       return '';
+    },
+    copyToClipboard: (text) => {
+      copied.push(text);
+    },
+    closeProcess: async (img) => {
+      closedProcs.push(img);
+      return true;
     },
     refreshPreview: async () => {
       refreshed += 1;
@@ -121,6 +130,42 @@ test('LocalAssistant runs zero-sign-in work commands, notes, search, open URL, a
 
     // unsafe shell injection refused
     assert.equal((await assistant.run('open calc && whoami', 'phone')).ok, false);
+
+    // close app (allowlisted!) + typo normalization ("clothes notepad")
+    assert.equal((await assistant.run('close chrome', 'desktop')).ok, true);
+    assert.equal(closedProcs[0], 'chrome.exe');
+    assert.equal((await assistant.run('clothes notepad', 'desktop')).ok, true);
+    assert.equal(closedProcs[1], 'notepad.exe');
+    assert.equal((await assistant.run('close evil.exe', 'desktop')).ok, false);
+
+    // multi-site search
+    assert.equal((await assistant.run('search github for electron', 'desktop')).ok, true);
+    assert.match(opened[opened.length - 1], /github\.com\/search\?q=electron/);
+    assert.equal((await assistant.run('search gmail for invoice', 'desktop')).ok, true);
+    assert.match(opened[opened.length - 1], /mail\.google\.com\/mail\/u\/0\/#search\/invoice/);
+
+    // chat draft & WhatsApp composer (safe copy + pre-filled!)
+    assert.equal((await assistant.run('whatsapp 919876543210: On my way', 'phone')).ok, true);
+    assert.match(opened[opened.length - 1], /web\.whatsapp\.com\/send\?phone=919876543210/);
+    assert.equal(copied[copied.length - 1], 'On my way');
+
+    assert.equal((await assistant.run('chat I will join in 5 minutes', 'desktop')).ok, true);
+    assert.equal(copied[copied.length - 1], 'I will join in 5 minutes');
+
+    // email compose & reply draft (safe clipboard + Gmail compose!)
+    assert.equal(
+      (await assistant.run('email boss@example.com subject Leave body Taking tomorrow off', 'desktop')).ok,
+      true,
+    );
+    assert.match(opened[opened.length - 1], /mail\.google\.com\/mail\/\?view=cm&to=boss%40example\.com/);
+    assert.equal((await assistant.run('reply mail Thanks, sending the report by 5pm', 'desktop')).ok, true);
+    assert.match(copied[copied.length - 1], /sending the report by 5pm/);
+
+    // confirm-to-send pastes & presses enter
+    assert.equal((await assistant.run('send it', 'desktop')).ok, true);
+    assert.equal(dispatched[dispatched.length - 2]?.params.key, 'ctrl+v');
+    assert.equal(dispatched[dispatched.length - 1]?.params.key, 'enter');
+
     assert.ok(labels.length > 0);
   } finally {
     assistant.dispose();

@@ -27,6 +27,24 @@ const STARTER_SKILLS: NaviSkill[] = [
     steps: ['play lofi beats to study to'],
     description: 'Auto-play focus music on YouTube',
   },
+  {
+    id: 'starter-morning-briefing',
+    trigger: 'morning briefing',
+    steps: ['what time is it', 'what date is it', 'open gmail', 'open calendar'],
+    description: 'Time, date, inbox, and calendar',
+  },
+  {
+    id: 'starter-meeting-prep',
+    trigger: 'meeting prep',
+    steps: ['open calendar', 'open docs', 'note Meeting prep started'],
+    description: 'Open calendar, docs, and take notes',
+  },
+  {
+    id: 'starter-research-mode',
+    trigger: 'research mode',
+    steps: ['open google', 'open chatgpt', 'open notepad'],
+    description: 'Open research tools side by side',
+  },
 ];
 
 export function normalizeTrigger(raw: string): string {

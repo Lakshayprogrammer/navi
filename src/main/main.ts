@@ -3,6 +3,7 @@ import { pathToFileURL } from 'node:url';
 import {
   app,
   BrowserWindow,
+  clipboard,
   desktopCapturer,
   globalShortcut,
   ipcMain,
@@ -699,6 +700,9 @@ app.whenReady().then(() => {
         emitLog('warn', 'Voice engine error', detail);
       }
     },
+    onHearing: (partial) => {
+      pushOverlayState({ visible: true, label: `Hearing: ${partial}`, labelTs: Date.now() });
+    },
     onTranscript: (text, confidence) => {
       emitLog('info', `[Voice] "${text}"`, `confidence ${(confidence * 100).toFixed(0)}%`);
       pushOverlayState({ label: `Heard: ${text}`, labelTs: Date.now() });
@@ -714,6 +718,7 @@ app.whenReady().then(() => {
     captureScreen: captureScreenForVision,
     openExternal: (url) => shell.openExternal(url),
     openPath: (targetPath) => shell.openPath(targetPath),
+    copyToClipboard: (text) => clipboard.writeText(text),
     refreshPreview: refreshDesktopPreview,
     dispatchDesktop: (method, params) => desktopAdapter.dispatch(method, params),
     onLabel: (text) => pushOverlayState({ label: text, labelTs: Date.now() }),
