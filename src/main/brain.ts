@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 
-export type BrainProvider = 'ollama' | 'gemini' | 'groq' | 'openrouter' | 'openai' | 'custom';
+export type BrainProvider = 'omniroute' | 'ollama' | 'gemini' | 'groq' | 'openrouter' | 'openai' | 'custom';
 
 export interface BrainConfig {
   enabled: boolean;
@@ -49,6 +49,13 @@ export const PROVIDER_PRESETS: Record<
   BrainProvider,
   { label: string; baseUrl: string; defaultModel: string; needsKey: boolean; supportsVision: boolean }
 > = {
+  omniroute: {
+    label: 'OmniRoute (Local Gateway · Multi-Provider)',
+    baseUrl: 'http://127.0.0.1:20128/v1',
+    defaultModel: 'auto',
+    needsKey: false,
+    supportsVision: true,
+  },
   ollama: {
     label: 'Ollama (Local / 100% Free)',
     baseUrl: 'http://127.0.0.1:11434',
@@ -416,6 +423,10 @@ export class NaviBrain {
       signal: AbortSignal.timeout(90_000),
     });
     if (!res.ok) {
+      // Automatic fallback: if a text-only Ollama model (like qwen2.5:1.5b) rejects image input, retry without image!
+      if (res.status === 400 && imageDataUrl) {
+        return this.callOllama(baseMessages, userMessage, null);
+      }
       throw new Error(`Ollama returned HTTP ${res.status}`);
     }
     const data = (await res.json()) as { message?: { content?: string } };
@@ -443,6 +454,7 @@ export class NaviBrain {
       body: JSON.stringify({
         model: this.config.model,
         messages,
+        stream: false,
         temperature: 0.3,
         max_tokens: 400,
       }),
@@ -460,10 +472,21 @@ export class NaviBrain {
       throw new Error(`${preset.label} HTTP ${res.status}${detail}`);
     }
 
-    const data = (await res.json()) as {
+    const rawBody = await res.text();
+    let data: {
       model?: string;
       choices?: Array<{ message?: { content?: string } }>;
     };
+    try {
+      data = JSON.parse(rawBody) as typeof data;
+    } catch {
+      if (this.config.provider === 'omniroute' && rawBody.includes('data: [DONE]')) {
+        throw new Error(
+          'OmniRoute returned an empty stream. Connect a free provider (Gemini/OpenRouter/Groq) in http://localhost:20128 or switch Navi to Ollama.',
+        );
+      }
+      throw new Error(`${preset.label} returned non-JSON response.`);
+    }
     const text = data.choices?.[0]?.message?.content ?? '';
     return text ? { text, model: data.model ?? this.config.model } : null;
   }

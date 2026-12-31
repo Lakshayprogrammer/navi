@@ -88,6 +88,10 @@ export class SkillStore {
             description: typeof s.description === 'string' ? s.description.trim().slice(0, 120) : undefined,
           }))
           .filter((s) => s.trigger && s.steps.length > 0);
+        if (this.skills.length === 0) {
+          this.skills = STARTER_SKILLS.map((s) => ({ ...s, steps: [...s.steps] }));
+          this.save();
+        }
       }
     } catch {
       this.skills = STARTER_SKILLS.map((s) => ({ ...s, steps: [...s.steps] }));

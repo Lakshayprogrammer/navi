@@ -149,9 +149,13 @@
         </div>
 
         <div class="preset-cards" id="brainPresetCards">
+          <button type="button" class="pcard" data-provider="omniroute">
+            <div class="pcard-top"><strong>OmniRoute (Local Gateway)</strong><span class="tag free">MULTI-PROVIDER</span></div>
+            <p>Unified router at <code>127.0.0.1:20128/v1</code>. Connect free providers once in <code>localhost:20128</code> dashboard.</p>
+          </button>
           <button type="button" class="pcard active" data-provider="ollama">
-            <div class="pcard-top"><strong>Ollama (Local)</strong><span class="tag free">100% FREE</span></div>
-            <p>Runs offline on your PC. <code>qwen2.5:1.5b</code> installed. For vision: <code>ollama pull qwen3.5:4b</code> or <code>gemma4:e4b</code>.</p>
+            <div class="pcard-top"><strong>Ollama (Offline Local)</strong><span class="tag fast">READY NOW</span></div>
+            <p>Runs locally on your PC. <code>qwen2.5:1.5b</code> installed &amp; verified (vision: <code>qwen3.5:4b</code> / <code>gemma4:e4b</code>).</p>
           </button>
           <button type="button" class="pcard" data-provider="gemini">
             <div class="pcard-top"><strong>Gemini 2.5 Flash</strong><span class="tag vision">FREE + VISION</span></div>
@@ -161,10 +165,6 @@
             <div class="pcard-top"><strong>OpenRouter Free</strong><span class="tag free">NO CARD</span></div>
             <p>Smart router <code>openrouter/free</code> picks available free models automatically (20 req/min).</p>
           </button>
-          <button type="button" class="pcard" data-provider="groq">
-            <div class="pcard-top"><strong>Groq Llama 3.3 70B</strong><span class="tag fast">ULTRA FAST</span></div>
-            <p>Blazing fast free-tier text reasoning &amp; task planning (text-only).</p>
-          </button>
         </div>
 
         <div class="glass-card form-card">
@@ -172,6 +172,7 @@
             <label class="field">
               <span>Provider</span>
               <select id="brainProvider">
+                <option value="omniroute">OmniRoute (Local Gateway · Multi-Provider)</option>
                 <option value="ollama">Ollama (Local / 100% Free)</option>
                 <option value="gemini">Google Gemini 2.5 Flash (Free + Vision)</option>
                 <option value="openrouter">OpenRouter Free Router (No card)</option>

@@ -12,6 +12,7 @@ import type {
 } from './env.js';
 
 const BRAIN_PRESETS: Record<BrainProvider, { baseUrl: string; model: string; vision: boolean }> = {
+  omniroute: { baseUrl: 'http://127.0.0.1:20128/v1', model: 'auto', vision: true },
   ollama: { baseUrl: 'http://127.0.0.1:11434', model: 'auto', vision: false },
   gemini: {
     baseUrl: 'https://generativelanguage.googleapis.com/v1beta/openai',
@@ -227,8 +228,8 @@ function applyBrainUi(cfg: BrainConfigInfo): void {
   brainApiKey.value = '';
   brainApiKey.placeholder = cfg.hasApiKey
     ? 'Saved (encrypted) — paste to replace'
-    : cfg.provider === 'ollama'
-      ? 'Not needed for local Ollama'
+    : cfg.provider === 'ollama' || cfg.provider === 'omniroute'
+      ? 'Not needed for local gateway'
       : 'Paste free API key (encrypted)';
   brainBadge.textContent = cfg.enabled
     ? `Brain: ${cfg.provider}${cfg.visionEnabled ? ' · Vision' : ''}`

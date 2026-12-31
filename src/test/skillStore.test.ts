@@ -60,3 +60,17 @@ test('SkillStore persists custom tasks and LocalAssistant teaches, runs, and for
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
 });
+
+test('SkillStore re-seeds starter skills when file contains an empty array', () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'navi-skills-empty-'));
+  const skillsPath = path.join(tmpDir, 'navi-skills.json');
+  try {
+    fs.writeFileSync(skillsPath, '[]', 'utf8');
+    const store = new SkillStore(skillsPath);
+    assert.equal(store.list().length, 6);
+    const saved = JSON.parse(fs.readFileSync(skillsPath, 'utf8')) as unknown[];
+    assert.equal(saved.length, 6);
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
