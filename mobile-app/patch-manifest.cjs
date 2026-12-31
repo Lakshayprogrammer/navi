@@ -1,10 +1,10 @@
 const fs = require('node:fs');
 const path = require('node:path');
 
-const manifestPath = path.join(__dirname, '..', 'android', 'app', 'src', 'main', 'AndroidManifest.xml');
+const manifestPath = path.join(__dirname, 'android', 'app', 'src', 'main', 'AndroidManifest.xml');
 let xml = fs.readFileSync(manifestPath, 'utf8');
 
-if (!xml.includes('android.permission.RECORD_AUDIO')) {
+if (!xml.includes('android.permission.CAMERA')) {
   xml = xml.replace(
     /<uses-permission android:name="android\.permission\.INTERNET"\s*\/>/,
     [
@@ -21,4 +21,4 @@ if (!xml.includes('android:usesCleartextTraffic')) {
 }
 
 fs.writeFileSync(manifestPath, xml, 'utf8');
-console.log('Patched AndroidManifest.xml (cleartext HTTP + microphone permissions).');
+console.log('Patched AndroidManifest.xml cleanly at', manifestPath);

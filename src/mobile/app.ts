@@ -448,6 +448,13 @@ function connectWs(): void {
     }
   };
 
+  socket.onerror = () => {
+    if (!isConnectedToDesktop()) {
+      connText.textContent = `Could not reach ${base}`;
+      localLog('warn', 'Connection failed', `Check that Navi Desktop is open and reachable at ${base}`);
+    }
+  };
+
   socket.onclose = (event) => {
     if (event.code === 4001 || event.code === 1008) {
       clearPairing('Pairing expired or rotated. Re-scan QR code from Navi Desktop.');
@@ -641,11 +648,30 @@ function decodeCanvasWithJsQr(canvas: HTMLCanvasElement): string | null {
   if (!ctx) return null;
   const imgData = ctx.getImageData(0, 0, canvas.width, canvas.height);
   const fn = (window as unknown as {
-    jsQR?: (data: Uint8ClampedArray, width: number, height: number) => { data: string } | null;
+    jsQR?: (
+      data: Uint8ClampedArray,
+      width: number,
+      height: number,
+      options?: { inversionAttempts?: 'dontInvert' | 'onlyInvert' | 'attemptBoth' | 'invertFirst' },
+    ) => { data: string } | null;
   }).jsQR;
   if (typeof fn !== 'function') return null;
-  const result = fn(imgData.data, imgData.width, imgData.height);
+  const result = fn(imgData.data, imgData.width, imgData.height, { inversionAttempts: 'attemptBoth' });
   return result?.data ?? null;
+}
+
+function drawScaled(
+  source: HTMLVideoElement | HTMLImageElement | ImageBitmap,
+  srcW: number,
+  srcH: number,
+  maxSide: number,
+): HTMLCanvasElement {
+  const scale = Math.min(1, maxSide / Math.max(srcW, srcH, 1));
+  scanCanvas.width = Math.max(1, Math.round(srcW * scale));
+  scanCanvas.height = Math.max(1, Math.round(srcH * scale));
+  const ctx = scanCanvas.getContext('2d', { willReadFrequently: true });
+  if (ctx) ctx.drawImage(source, 0, 0, scanCanvas.width, scanCanvas.height);
+  return scanCanvas;
 }
 
 async function startQrScanner(): Promise<void> {
@@ -653,6 +679,18 @@ async function startQrScanner(): Promise<void> {
   scanError.hidden = true;
   scanHint.textContent = 'Point your camera at the QR code shown on Navi Desktop.';
   scanCard.hidden = false;
+
+  scanVideo.setAttribute('autoplay', '');
+  scanVideo.setAttribute('muted', '');
+  scanVideo.setAttribute('playsinline', '');
+
+  const isSecure = window.isSecureContext || window.location.hostname === 'localhost';
+  if (!isSecure) {
+    scanError.textContent =
+      'Live camera requires HTTPS. Tap "Scan from Photo" below (works on HTTP), or open Navi via https://navi-iota-umber.vercel.app.';
+    scanError.hidden = false;
+    return;
+  }
 
   if (!navigator.mediaDevices?.getUserMedia) {
     scanError.textContent = 'Live camera unavailable here. Tap "Scan from Photo" or "Use PIN instead".';
@@ -662,13 +700,17 @@ async function startQrScanner(): Promise<void> {
 
   try {
     scanStream = await navigator.mediaDevices.getUserMedia({
-      video: { facingMode: { ideal: 'environment' } },
+      video: {
+        facingMode: { ideal: 'environment' },
+        width: { ideal: 1280 },
+        height: { ideal: 720 },
+      },
       audio: false,
     });
     scanVideo.srcObject = scanStream;
     await scanVideo.play();
   } catch (err) {
-    scanError.textContent = `Camera permission denied or unavailable (${err instanceof Error ? err.message : String(err)}).`;
+    scanError.textContent = `Camera permission denied or unavailable (${err instanceof Error ? err.message : String(err)}). Try "Scan from Photo".`;
     scanError.hidden = false;
     return;
   }
@@ -679,10 +721,13 @@ async function startQrScanner(): Promise<void> {
     };
   }).BarcodeDetector;
   const detector = BarcodeDetectorCtor ? new BarcodeDetectorCtor({ formats: ['qr_code'] }) : null;
+  let lastDecodeAt = 0;
 
   const tick = async () => {
     if (!scanStream || scanCard.hidden) return;
-    if (scanVideo.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA) {
+    const now = performance.now();
+    if (scanVideo.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA && now - lastDecodeAt >= 120) {
+      lastDecodeAt = now;
       let decoded: string | null = null;
       if (detector) {
         try {
@@ -693,13 +738,9 @@ async function startQrScanner(): Promise<void> {
         }
       }
       if (!decoded) {
-        scanCanvas.width = scanVideo.videoWidth;
-        scanCanvas.height = scanVideo.videoHeight;
-        const ctx = scanCanvas.getContext('2d');
-        if (ctx) {
-          ctx.drawImage(scanVideo, 0, 0, scanCanvas.width, scanCanvas.height);
-          decoded = decodeCanvasWithJsQr(scanCanvas);
-        }
+        // Downscale to <=640px for instant jsQR decoding even on 4K phone cameras
+        drawScaled(scanVideo, scanVideo.videoWidth, scanVideo.videoHeight, 640);
+        decoded = decodeCanvasWithJsQr(scanCanvas);
       }
       if (decoded && handleScannedQrText(decoded)) return;
     }
@@ -721,23 +762,45 @@ scanFileInput.addEventListener('change', async () => {
   scanFileInput.value = '';
   if (!file) return;
   scanError.hidden = true;
+  scanHint.textContent = 'Reading QR code from photo…';
+  const objUrl = URL.createObjectURL(file);
   try {
-    const bitmap = await createImageBitmap(file);
-    scanCanvas.width = bitmap.width;
-    scanCanvas.height = bitmap.height;
-    const ctx = scanCanvas.getContext('2d');
-    if (!ctx) return;
-    ctx.drawImage(bitmap, 0, 0);
-    const decoded = decodeCanvasWithJsQr(scanCanvas);
+    const img = await new Promise<HTMLImageElement>((resolve, reject) => {
+      const el = new Image();
+      el.onload = () => resolve(el);
+      el.onerror = () => reject(new Error('Could not decode image file'));
+      el.src = objUrl;
+    });
+
+    const BarcodeDetectorCtor = (window as unknown as {
+      BarcodeDetector?: new (opts: { formats: string[] }) => {
+        detect: (source: HTMLCanvasElement) => Promise<Array<{ rawValue: string }>>;
+      };
+    }).BarcodeDetector;
+
+    let decoded: string | null = null;
+    drawScaled(img, img.naturalWidth || img.width, img.naturalHeight || img.height, 1000);
+    if (BarcodeDetectorCtor) {
+      try {
+        const hits = await new BarcodeDetectorCtor({ formats: ['qr_code'] }).detect(scanCanvas);
+        if (hits[0]?.rawValue) decoded = hits[0].rawValue;
+      } catch {
+        // fall through to jsQR
+      }
+    }
+    if (!decoded) decoded = decodeCanvasWithJsQr(scanCanvas);
     if (!decoded) {
-      scanError.textContent = 'No QR code detected in that photo. Try getting closer and clearer.';
+      scanError.textContent = 'No QR code found in that photo. Move closer and make sure the whole square QR is visible.';
       scanError.hidden = false;
+      scanHint.textContent = 'Point your camera at the QR code shown on Navi Desktop.';
       return;
     }
     handleScannedQrText(decoded);
   } catch (err) {
     scanError.textContent = `Could not read image: ${err instanceof Error ? err.message : String(err)}`;
     scanError.hidden = false;
+  } finally {
+    URL.revokeObjectURL(objUrl);
   }
 });
 btnPair.addEventListener('click', () => void pairWithPin());
