@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
-  <meta name="theme-color" content="#0b0c10" />
+  <meta name="theme-color" content="#080614" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <link rel="manifest" href="/manifest.json" />
   <link rel="icon" href="/icon.svg" type="image/svg+xml" />
@@ -27,12 +27,13 @@
       </div>
       <div class="badges">
         <button class="btn ghost small theme-btn" id="btnThemeToggle" title="Switch Light / Dark Liquid Glass">☀</button>
+        <span class="pill" id="wakeBadge" hidden>HELLO NAVI</span>
         <span class="pill" id="modeBadge">MOBILE</span>
         <span class="pill active" id="stateBadge">Ready</span>
       </div>
     </header>
 
-    <!-- Main mobile assistant (works standalone on Vercel & also connects to Desktop!) -->
+    <!-- Main mobile assistant (works standalone & pairs with Desktop) -->
     <main id="controller">
       <section class="card preview-card" id="previewCard" hidden>
         <img id="previewImg" alt="Desktop screen preview" hidden />
@@ -62,11 +63,12 @@
             <button class="btn ghost small" id="btnToggleSpeak" title="Toggle voice replies">Voice: ON</button>
             <button class="btn primary small" id="btnShowScan">Scan QR</button>
             <button class="btn ghost small" id="btnShowPair">Pair PC</button>
+            <button class="btn ghost small" id="btnShowSettings">Settings</button>
             <button class="btn ghost small" id="btnUnpair" hidden>Disconnect PC</button>
           </div>
         </div>
         <div class="cmd-box">
-          <input id="cmdInput" type="text" placeholder="Say or type a command (e.g. hello, open youtube)…" enterkeyhint="send" />
+          <input id="cmdInput" type="text" placeholder='Say "Hello Navi" or type a command…' enterkeyhint="send" />
           <button class="btn" id="btnVoice" title="Voice command">Mic</button>
           <button class="btn primary" id="btnSend">Send</button>
         </div>
@@ -77,11 +79,15 @@
       <section class="card" id="scanCard" hidden>
         <div class="row-head">
           <h2>Scan Desktop QR Code</h2>
-          <button class="btn ghost small" id="btnCloseScan">Close</button>
+          <div class="head-actions">
+            <button class="btn ghost small" id="btnFlipCamera" title="Switch front/back camera">Flip</button>
+            <button class="btn ghost small" id="btnCloseScan">Close</button>
+          </div>
         </div>
         <div class="scanner-box">
           <video id="scanVideo" autoplay playsinline muted></video>
           <div class="scan-frame" aria-hidden="true"></div>
+          <div class="scan-status" id="scanOverlayMsg" hidden>Starting camera…</div>
         </div>
         <canvas id="scanCanvas" hidden></canvas>
         <p class="muted" id="scanHint">Point your camera at the QR code shown on Navi Desktop.</p>
@@ -101,13 +107,66 @@
           <h2>Connect to Navi Desktop</h2>
           <button class="btn ghost small" id="btnClosePair">Close</button>
         </div>
-        <p class="muted">Enter your PC's Navi Hub URL (or leave default when opened from QR) and the 6-digit PIN shown on Navi Desktop.</p>
-        <input id="hubUrlInput" type="url" placeholder="https://your-tunnel-url or http://192.168.1.33:3780" autocomplete="off" />
+        <p class="muted">Enter your PC's Navi Hub URL (or scan QR) and the 6-digit PIN shown on Navi Desktop.</p>
+        <div class="pin-row">
+          <input id="hubUrlInput" type="url" placeholder="https://your-tunnel-url or http://192.168.1.33:3780" autocomplete="off" />
+          <button class="btn ghost small" id="btnClearUrl" title="Clear saved stale URL">Clear</button>
+        </div>
         <div class="pin-row">
           <input id="pinInput" type="text" inputmode="numeric" maxlength="6" placeholder="6-digit PIN" autocomplete="off" />
           <button class="btn primary" id="btnPair">Pair</button>
         </div>
         <p class="error" id="pairError" hidden></p>
+      </section>
+
+      <!-- Hello Navi Wake Word, Background Mode & Permissions (persisted in localStorage) -->
+      <section class="card" id="settingsCard" hidden>
+        <div class="row-head">
+          <h2>Wake Word, Background &amp; Permissions</h2>
+          <button class="btn ghost small" id="btnCloseSettings">Close</button>
+        </div>
+        <div class="settings-list">
+          <label class="setting-row">
+            <div>
+              <strong>Wake Word ("Hello Navi")</strong>
+              <span class="s-sub" id="wakeStatusText">Say "Hello Navi", "Hey Navi", or "Ok Navi" to activate hands-free.</span>
+            </div>
+            <input type="checkbox" id="chkWakeWord" class="switch" />
+          </label>
+          <label class="setting-row">
+            <div>
+              <strong>Background Work (Keep Awake)</strong>
+              <span class="s-sub" id="bgStatusText">Keeps screen wake-lock &amp; listener alive while running.</span>
+            </div>
+            <input type="checkbox" id="chkBgMode" class="switch" />
+          </label>
+          <label class="setting-row">
+            <div>
+              <strong>Notifications</strong>
+              <span class="s-sub" id="notifStatusText">Alerts &amp; quick return when app goes to background.</span>
+            </div>
+            <input type="checkbox" id="chkNotifications" class="switch" />
+          </label>
+          <label class="setting-row">
+            <div>
+              <strong>Floating Mini Mascot</strong>
+              <span class="s-sub">Show draggable mini Navi orb for quick mini tasks.</span>
+            </div>
+            <input type="checkbox" id="chkMiniMascot" class="switch" checked />
+          </label>
+          <label class="setting-row">
+            <div>
+              <strong>Voice Replies</strong>
+              <span class="s-sub">Speak Navi answers aloud on phone.</span>
+            </div>
+            <input type="checkbox" id="chkSpeakReplies" class="switch" checked />
+          </label>
+        </div>
+        <div class="perm-row">
+          <button class="btn ghost small" id="btnPermMic">Allow Mic (<span id="permMicState">?</span>)</button>
+          <button class="btn ghost small" id="btnPermCam">Allow Camera (<span id="permCamState">?</span>)</button>
+        </div>
+        <p class="muted s-note">All settings save automatically in <code>localStorage</code>. Note: Android browsers pause microphone when fully closed/locked; for best always-on "Hello Navi", keep Navi open or use the Android app.</p>
       </section>
 
       <section class="card">
@@ -116,11 +175,36 @@
           <button class="btn ghost small" id="btnClearLog">Clear</button>
         </div>
         <div class="logs" id="logList">
-          <div class="muted center">Navi is ready! Tap Mic or try "hello", "help", or "open youtube".</div>
+          <div class="muted center">Navi is ready! Tap the mini mascot or say "Hello Navi".</div>
         </div>
       </section>
     </main>
   </div>
+
+  <!-- Draggable Floating Mini Mascot & Quick Mini-Tasks Drawer -->
+  <div id="miniMascotDock" class="mini-dock" aria-label="Navi Mini Assistant">
+    <div id="miniDrawer" class="mini-drawer" hidden>
+      <div class="mini-drawer-head">
+        <strong id="miniStatusLabel">Navi Mini</strong>
+        <button class="mini-x" id="btnMiniClose" aria-label="Close">×</button>
+      </div>
+      <div class="mini-actions">
+        <button class="mini-btn primary" id="miniBtnMic">🎤 Listen</button>
+        <button class="mini-btn" id="miniBtnWake">👂 Hello Navi</button>
+        <button class="mini-btn" id="miniBtnTime">🕒 Time</button>
+        <button class="mini-btn" id="miniBtnBattery">🔋 Battery</button>
+        <button class="mini-btn" id="miniBtnNotes">📝 Notes</button>
+        <button class="mini-btn" id="miniBtnYoutube">▶ YouTube</button>
+        <button class="mini-btn" id="miniBtnScan">📷 Scan QR</button>
+        <button class="mini-btn" id="miniBtnSettings">⚙ Settings</button>
+      </div>
+    </div>
+    <button type="button" id="miniFab" class="mini-fab" title="Tap for quick tasks · Drag to move">
+      <span id="miniMascotSlot" class="mini-mascot-slot"></span>
+      <span id="miniWakeDot" class="mini-wake-dot" hidden></span>
+    </button>
+  </div>
+
   <script src="/jsQR.js"></script>
   <script type="module" src="/app.js"></script>
 </body>

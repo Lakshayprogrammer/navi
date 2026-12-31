@@ -29,6 +29,54 @@ const TOKEN_KEY = 'navi_phone_token';
 const HUB_URL_KEY = 'navi_hub_url';
 const NOTES_KEY = 'navi_mobile_notes';
 const SPEAK_KEY = 'navi_mobile_speak';
+const SETTINGS_KEY = 'navi_mobile_settings';
+
+interface MobileSettings {
+  wakeWord: boolean;
+  bgMode: boolean;
+  notifications: boolean;
+  miniMascot: boolean;
+  speak: boolean;
+  miniRight?: number;
+  miniBottom?: number;
+}
+
+function loadSettings(): MobileSettings {
+  const defaults: MobileSettings = {
+    wakeWord: false,
+    bgMode: false,
+    notifications: false,
+    miniMascot: true,
+    speak: localStorage.getItem(SPEAK_KEY) !== '0',
+  };
+  try {
+    const raw = localStorage.getItem(SETTINGS_KEY);
+    if (!raw) return defaults;
+    const parsed = JSON.parse(raw) as Partial<MobileSettings>;
+    return {
+      wakeWord: Boolean(parsed.wakeWord),
+      bgMode: Boolean(parsed.bgMode),
+      notifications: Boolean(parsed.notifications),
+      miniMascot: typeof parsed.miniMascot === 'boolean' ? parsed.miniMascot : true,
+      speak: typeof parsed.speak === 'boolean' ? parsed.speak : defaults.speak,
+      miniRight: typeof parsed.miniRight === 'number' ? parsed.miniRight : undefined,
+      miniBottom: typeof parsed.miniBottom === 'number' ? parsed.miniBottom : undefined,
+    };
+  } catch {
+    return defaults;
+  }
+}
+
+function saveSettings(): void {
+  try {
+    localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings));
+    localStorage.setItem(SPEAK_KEY, settings.speak ? '1' : '0');
+  } catch {
+    // ignore quota errors
+  }
+}
+
+const settings: MobileSettings = loadSettings();
 
 const DEFAULT_PRESETS = [
   'hey navi',
@@ -108,10 +156,44 @@ const btnShowPair = $<HTMLButtonElement>('btnShowPair');
 const btnClosePair = $<HTMLButtonElement>('btnClosePair');
 const btnShowScan = $<HTMLButtonElement>('btnShowScan');
 const btnCloseScan = $<HTMLButtonElement>('btnCloseScan');
+const btnFlipCamera = $<HTMLButtonElement>('btnFlipCamera');
 const btnSwitchToPin = $<HTMLButtonElement>('btnSwitchToPin');
+const btnClearUrl = $<HTMLButtonElement>('btnClearUrl');
+const btnShowSettings = $<HTMLButtonElement>('btnShowSettings');
+const btnCloseSettings = $<HTMLButtonElement>('btnCloseSettings');
+const settingsCard = $('settingsCard');
+const wakeBadge = $('wakeBadge');
+const wakeStatusText = $('wakeStatusText');
+const bgStatusText = $('bgStatusText');
+const notifStatusText = $('notifStatusText');
+const chkWakeWord = $<HTMLInputElement>('chkWakeWord');
+const chkBgMode = $<HTMLInputElement>('chkBgMode');
+const chkNotifications = $<HTMLInputElement>('chkNotifications');
+const chkMiniMascot = $<HTMLInputElement>('chkMiniMascot');
+const chkSpeakReplies = $<HTMLInputElement>('chkSpeakReplies');
+const btnPermMic = $<HTMLButtonElement>('btnPermMic');
+const btnPermCam = $<HTMLButtonElement>('btnPermCam');
+const permMicState = $('permMicState');
+const permCamState = $('permCamState');
+const miniMascotDock = $('miniMascotDock');
+const miniDrawer = $('miniDrawer');
+const miniFab = $<HTMLButtonElement>('miniFab');
+const miniMascotSlot = $('miniMascotSlot');
+const miniWakeDot = $('miniWakeDot');
+const miniStatusLabel = $('miniStatusLabel');
+const btnMiniClose = $<HTMLButtonElement>('btnMiniClose');
+const miniBtnMic = $<HTMLButtonElement>('miniBtnMic');
+const miniBtnWake = $<HTMLButtonElement>('miniBtnWake');
+const miniBtnTime = $<HTMLButtonElement>('miniBtnTime');
+const miniBtnBattery = $<HTMLButtonElement>('miniBtnBattery');
+const miniBtnNotes = $<HTMLButtonElement>('miniBtnNotes');
+const miniBtnYoutube = $<HTMLButtonElement>('miniBtnYoutube');
+const miniBtnScan = $<HTMLButtonElement>('miniBtnScan');
+const miniBtnSettings = $<HTMLButtonElement>('miniBtnSettings');
 const scanCard = $('scanCard');
 const scanVideo = $<HTMLVideoElement>('scanVideo');
 const scanCanvas = $<HTMLCanvasElement>('scanCanvas');
+const scanOverlayMsg = $('scanOverlayMsg');
 const scanHint = $('scanHint');
 const scanError = $('scanError');
 const scanFileInput = $<HTMLInputElement>('scanFileInput');
@@ -134,7 +216,7 @@ let token = '';
 let hubBase = '';
 let ws: WebSocket | null = null;
 let localLogSeq = 0;
-let speakEnabled = localStorage.getItem(SPEAK_KEY) !== '0';
+let speakEnabled = settings.speak;
 let state: Snapshot = {
   sessionState: 'ready',
   muted: false,
@@ -144,6 +226,14 @@ let state: Snapshot = {
   logs: [],
 };
 let reconnectTimer: number | null = null;
+let reconnectAttempts = 0;
+let lastConnFailAt = 0;
+const miniMascot = new NaviMascot(miniMascotSlot, { trackPointer: true });
+
+function setAllMoods(mood: Parameters<NaviMascot['setMood']>[0], revertAfterMs?: number, fallback: Parameters<NaviMascot['setMood']>[0] = 'idle'): void {
+  mobileMascot.setMood(mood, revertAfterMs, fallback);
+  miniMascot.setMood(mood, revertAfterMs, fallback);
+}
 
 function isSameOriginHub(): boolean {
   const host = window.location.hostname;
@@ -169,9 +259,20 @@ function speak(text: string): void {
     window.speechSynthesis.cancel();
     const utter = new SpeechSynthesisUtterance(text.replace(/\s+/g, ' ').slice(0, 260));
     utter.rate = 1.02;
+    utter.onstart = () => {
+      ttsSpeaking = true;
+      setAllMoods('speaking');
+    };
+    utter.onend = () => {
+      ttsSpeaking = false;
+      setAllMoods(settings.wakeWord || state.sessionState === 'active' ? 'listening' : 'idle');
+    };
+    utter.onerror = () => {
+      ttsSpeaking = false;
+    };
     window.speechSynthesis.speak(utter);
   } catch {
-    // ignore speech synthesis errors
+    ttsSpeaking = false;
   }
 }
 
@@ -207,10 +308,11 @@ function renderLogs(logs: LogEntry[]): void {
 function appendLogRow(entry: LogEntry): void {
   const placeholder = logList.querySelector('.center');
   if (placeholder) placeholder.remove();
-  mobileMascot.setMood(
-    inferMoodFromText(`${entry.title} ${entry.detail ?? ''}`, entry.level),
+  const inferredMood = inferMoodFromText(`${entry.title} ${entry.detail ?? ''}`, entry.level);
+  setAllMoods(
+    inferredMood,
     entry.level === 'error' ? 2400 : 1600,
-    state.sessionState === 'active' ? 'listening' : 'idle',
+    settings.wakeWord || state.sessionState === 'active' ? 'listening' : 'idle',
   );
 
   const row = document.createElement('div');
@@ -439,6 +541,7 @@ function runStandaloneCommand(rawText: string): void {
 
 function clearPairing(message?: string): void {
   token = '';
+  reconnectAttempts = 0;
   localStorage.removeItem(TOKEN_KEY);
   if (reconnectTimer !== null) {
     window.clearTimeout(reconnectTimer);
@@ -477,6 +580,7 @@ function connectWs(): void {
   ws = socket;
 
   socket.onopen = () => {
+    reconnectAttempts = 0;
     connText.textContent = base.startsWith('https://')
       ? 'Connected to Desktop (HTTPS)'
       : 'Connected to Desktop (LAN)';
@@ -508,8 +612,22 @@ function connectWs(): void {
 
   socket.onerror = () => {
     if (!isConnectedToDesktop()) {
-      connText.textContent = `Could not reach ${base}`;
-      localLog('warn', 'Connection failed', `Check that Navi Desktop is open and reachable at ${base}`);
+      const now = Date.now();
+      const staleTunnel = /trycloudflare\.com/i.test(base);
+      connText.textContent = staleTunnel
+        ? 'Tunnel expired — tap Pair PC or Scan QR'
+        : `Could not reach ${base}`;
+      // Deduplicate repeated error spam
+      if (now - lastConnFailAt > 15_000) {
+        lastConnFailAt = now;
+        localLog(
+          'warn',
+          staleTunnel ? 'Tunnel URL expired' : 'Connection failed',
+          staleTunnel
+            ? `Tap Pair PC → Clear URL, then click Mobile Data (HTTPS) on Navi Desktop for a new link.`
+            : `Check that Navi Desktop is open and reachable at ${base}`,
+        );
+      }
     }
   };
 
@@ -520,8 +638,14 @@ function connectWs(): void {
     }
     setDesktopModeUi(false);
     if (token && effectiveHubBase()) {
-      connText.textContent = 'Reconnecting to Desktop…';
-      reconnectTimer = window.setTimeout(connectWs, 3500);
+      reconnectAttempts += 1;
+      if (reconnectAttempts > 3) {
+        connText.textContent = 'Desktop offline — tap Pair PC or Scan QR';
+        return;
+      }
+      const delayMs = Math.min(20_000, 3500 * Math.pow(2, reconnectAttempts - 1));
+      connText.textContent = `Reconnecting (${reconnectAttempts}/3)…`;
+      reconnectTimer = window.setTimeout(connectWs, delayMs);
     }
   };
 }
@@ -649,6 +773,7 @@ btnClosePair.addEventListener('click', () => {
 // Direct Camera QR Scanner (BarcodeDetector + jsQR fallback + photo upload)
 let scanStream: MediaStream | null = null;
 let scanRafId: number | null = null;
+let scanFacingMode: 'environment' | 'user' = 'environment';
 
 function stopQrScanner(): void {
   if (scanRafId !== null) {
@@ -658,6 +783,7 @@ function stopQrScanner(): void {
   scanStream?.getTracks().forEach((t) => t.stop());
   scanStream = null;
   scanVideo.srcObject = null;
+  scanOverlayMsg.hidden = true;
   scanCard.hidden = true;
 }
 
@@ -733,17 +859,34 @@ function drawScaled(
 }
 
 async function startQrScanner(): Promise<void> {
+  if (scanStream) {
+    scanStream.getTracks().forEach((t) => t.stop());
+    scanStream = null;
+  }
+  if (scanRafId !== null) {
+    window.cancelAnimationFrame(scanRafId);
+    scanRafId = null;
+  }
   pairCard.hidden = true;
+  settingsCard.hidden = true;
   scanError.hidden = true;
+  scanOverlayMsg.textContent = 'Starting camera…';
+  scanOverlayMsg.hidden = false;
   scanHint.textContent = 'Point your camera at the QR code shown on Navi Desktop.';
   scanCard.hidden = false;
 
+  // Set DOM properties directly (required on Android WebView/Capacitor for reliable video frames)
+  scanVideo.autoplay = true;
+  scanVideo.muted = true;
+  scanVideo.playsInline = true;
   scanVideo.setAttribute('autoplay', '');
   scanVideo.setAttribute('muted', '');
   scanVideo.setAttribute('playsinline', '');
+  scanVideo.setAttribute('webkit-playsinline', '');
 
   const isSecure = window.isSecureContext || window.location.hostname === 'localhost';
   if (!isSecure) {
+    scanOverlayMsg.hidden = true;
     scanError.textContent =
       'Live camera requires HTTPS. Tap "Scan from Photo" below (works on HTTP), or open Navi via https://navi-iota-umber.vercel.app.';
     scanError.hidden = false;
@@ -751,23 +894,48 @@ async function startQrScanner(): Promise<void> {
   }
 
   if (!navigator.mediaDevices?.getUserMedia) {
+    scanOverlayMsg.hidden = true;
     scanError.textContent = 'Live camera unavailable here. Tap "Scan from Photo" or "Use PIN instead".';
     scanError.hidden = false;
     return;
   }
 
   try {
-    scanStream = await navigator.mediaDevices.getUserMedia({
-      video: {
-        facingMode: { ideal: 'environment' },
-        width: { ideal: 1280 },
-        height: { ideal: 720 },
-      },
-      audio: false,
-    });
+    try {
+      scanStream = await navigator.mediaDevices.getUserMedia({
+        video: {
+          facingMode: { ideal: scanFacingMode },
+          width: { ideal: 1280 },
+          height: { ideal: 720 },
+        },
+        audio: false,
+      });
+    } catch {
+      // Fallback for WebViews that reject strict facingMode constraints
+      scanStream = await navigator.mediaDevices.getUserMedia({ video: true, audio: false });
+    }
     scanVideo.srcObject = scanStream;
-    await scanVideo.play();
+    await new Promise<void>((resolve) => {
+      if (scanVideo.readyState >= 1) return resolve();
+      const done = () => {
+        scanVideo.removeEventListener('loadedmetadata', done);
+        resolve();
+      };
+      scanVideo.addEventListener('loadedmetadata', done);
+      window.setTimeout(resolve, 1200);
+    });
+    await scanVideo.play().catch(() => {});
+    // Confirm actual non-black frames are arriving
+    window.setTimeout(() => {
+      if (scanStream && !scanCard.hidden && scanVideo.videoWidth === 0) {
+        scanOverlayMsg.textContent = 'No video frame yet — tap Flip or Scan from Photo';
+        scanOverlayMsg.hidden = false;
+      } else {
+        scanOverlayMsg.hidden = true;
+      }
+    }, 1100);
   } catch (err) {
+    scanOverlayMsg.hidden = true;
     scanError.textContent = `Camera permission denied or unavailable (${err instanceof Error ? err.message : String(err)}). Try "Scan from Photo".`;
     scanError.hidden = false;
     return;
@@ -810,6 +978,28 @@ async function startQrScanner(): Promise<void> {
 
 btnShowScan.addEventListener('click', () => void startQrScanner());
 btnCloseScan.addEventListener('click', stopQrScanner);
+btnFlipCamera.addEventListener('click', () => {
+  scanFacingMode = scanFacingMode === 'environment' ? 'user' : 'environment';
+  void startQrScanner();
+});
+btnClearUrl.addEventListener('click', () => {
+  hubBase = '';
+  token = '';
+  reconnectAttempts = 0;
+  localStorage.removeItem(HUB_URL_KEY);
+  localStorage.removeItem(TOKEN_KEY);
+  hubUrlInput.value = '';
+  pairError.hidden = true;
+  if (reconnectTimer !== null) {
+    window.clearTimeout(reconnectTimer);
+    reconnectTimer = null;
+  }
+  ws?.close();
+  ws = null;
+  setDesktopModeUi(false);
+  connText.textContent = 'Mobile Assistant Ready';
+  localLog('info', 'Cleared saved desktop URL');
+});
 btnSwitchToPin.addEventListener('click', () => {
   stopQrScanner();
   pairCard.hidden = false;
@@ -867,8 +1057,408 @@ pinInput.addEventListener('keydown', (e) => {
 });
 btnToggleSpeak.addEventListener('click', () => {
   speakEnabled = !speakEnabled;
-  localStorage.setItem(SPEAK_KEY, speakEnabled ? '1' : '0');
+  settings.speak = speakEnabled;
+  chkSpeakReplies.checked = speakEnabled;
+  saveSettings();
   updateSpeakButton();
+});
+
+// ============================================================================
+// Hello Navi Wake Word, Background WakeLock, Permissions & Floating Mini Mascot
+// ============================================================================
+type SpeechRecCtor = new () => {
+  lang: string;
+  continuous: boolean;
+  interimResults: boolean;
+  onresult: ((e: {
+    resultIndex?: number;
+    results: ArrayLike<ArrayLike<{ transcript: string }> & { isFinal?: boolean }>;
+  }) => void) | null;
+  onend: (() => void) | null;
+  onerror: ((e: { error?: string }) => void) | null;
+  start(): void;
+  stop(): void;
+};
+
+const SpeechRecImpl: SpeechRecCtor | undefined = (
+  window as unknown as { SpeechRecognition?: SpeechRecCtor; webkitSpeechRecognition?: SpeechRecCtor }
+).SpeechRecognition ?? (
+  window as unknown as { webkitSpeechRecognition?: SpeechRecCtor }
+).webkitSpeechRecognition;
+
+const WAKE_RE = /\b(?:hello|hey|hay|hi|ok|okay|yo)\s+navi\b[,:\s]*(.*)/i;
+const BARE_NAVI_RE = /^\s*navi[,:\s]+(.+)/i;
+
+let ttsSpeaking = false;
+let wakeRec: InstanceType<SpeechRecCtor> | null = null;
+let wakeActive = false;
+let wakeAwaitingCmdUntil = 0;
+let wakeRestartTimer: number | null = null;
+let wakeLockSentinel: { release: () => Promise<void> } | null = null;
+
+function playWakeChime(): void {
+  try {
+    const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+    if (!AudioCtx) return;
+    const ctx = new AudioCtx();
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(660, ctx.currentTime);
+    osc.frequency.exponentialRampToValueAtTime(990, ctx.currentTime + 0.12);
+    gain.gain.setValueAtTime(0.08, ctx.currentTime);
+    gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.24);
+    osc.connect(gain);
+    gain.connect(ctx.destination);
+    osc.start();
+    osc.stop(ctx.currentTime + 0.25);
+  } catch {
+    // ignore audio chime errors
+  }
+}
+
+function updateWakeUi(): void {
+  wakeBadge.hidden = !settings.wakeWord;
+  miniWakeDot.hidden = !settings.wakeWord;
+  miniBtnWake.classList.toggle('on', settings.wakeWord);
+  miniBtnWake.textContent = settings.wakeWord ? '👂 Wake: ON' : '👂 Hello Navi';
+  miniStatusLabel.textContent = settings.wakeWord ? 'Listening: Hello Navi' : 'Navi Mini';
+  wakeStatusText.textContent = !SpeechRecImpl
+    ? 'Voice recognition unavailable in this browser.'
+    : settings.wakeWord
+      ? wakeActive
+        ? 'Active — say "Hello Navi, open youtube" anytime.'
+        : 'Starting microphone listener…'
+      : 'Say "Hello Navi", "Hey Navi", or "Ok Navi" to activate hands-free.';
+}
+
+function stopWakeWord(): void {
+  if (wakeRestartTimer !== null) {
+    window.clearTimeout(wakeRestartTimer);
+    wakeRestartTimer = null;
+  }
+  wakeActive = false;
+  try { wakeRec?.stop(); } catch {}
+  wakeRec = null;
+  updateWakeUi();
+}
+
+function startWakeWord(): void {
+  if (!settings.wakeWord || !SpeechRecImpl || wakeActive) {
+    updateWakeUi();
+    return;
+  }
+  try {
+    const rec = new SpeechRecImpl();
+    rec.lang = 'en-US';
+    rec.continuous = true;
+    rec.interimResults = false;
+    rec.onresult = (e) => {
+      if (ttsSpeaking) return;
+      const startIdx = typeof e.resultIndex === 'number' ? e.resultIndex : 0;
+      for (let i = startIdx; i < e.results.length; i++) {
+        const res = e.results[i];
+        if (res.isFinal === false) continue;
+        const transcript = res?.[0]?.transcript?.trim() ?? '';
+        if (!transcript) continue;
+
+        const now = Date.now();
+        if (now < wakeAwaitingCmdUntil) {
+          wakeAwaitingCmdUntil = 0;
+          setAllMoods('acting', 1800, 'listening');
+          void sendCommand({ text: transcript });
+          continue;
+        }
+
+        const wakeMatch = WAKE_RE.exec(transcript) ?? BARE_NAVI_RE.exec(transcript);
+        if (wakeMatch) {
+          const rest = (wakeMatch[1] ?? '').trim();
+          playWakeChime();
+          if (rest) {
+            setAllMoods('acting', 1800, 'listening');
+            localLog('info', '[Hello Navi]', rest);
+            void sendCommand({ text: rest });
+          } else {
+            wakeAwaitingCmdUntil = now + 8000;
+            setAllMoods('listening', 8000, 'listening');
+            localLog('info', '[Hello Navi]', 'Listening for your command…');
+            speak('Yes? I am listening.');
+          }
+        }
+      }
+    };
+    rec.onerror = (ev) => {
+      if (ev?.error === 'not-allowed' || ev?.error === 'service-not-allowed') {
+        settings.wakeWord = false;
+        chkWakeWord.checked = false;
+        saveSettings();
+        localLog('warn', 'Microphone blocked', 'Tap Allow Mic in Settings to enable Hello Navi.');
+        stopWakeWord();
+      }
+    };
+    rec.onend = () => {
+      wakeActive = false;
+      wakeRec = null;
+      if (settings.wakeWord && document.visibilityState === 'visible') {
+        wakeRestartTimer = window.setTimeout(() => startWakeWord(), 500);
+      }
+      updateWakeUi();
+    };
+    wakeRec = rec;
+    wakeActive = true;
+    rec.start();
+    setAllMoods('listening');
+    updateWakeUi();
+  } catch {
+    wakeActive = false;
+    updateWakeUi();
+  }
+}
+
+async function syncWakeLock(): Promise<void> {
+  const wl = (navigator as unknown as {
+    wakeLock?: { request: (type: 'screen') => Promise<{ release: () => Promise<void> }> };
+  }).wakeLock;
+  if (!wl) {
+    bgStatusText.textContent = settings.bgMode
+      ? 'Enabled (battery WakeLock API unsupported on this browser).'
+      : 'Keeps screen wake-lock & listener alive while running.';
+    return;
+  }
+  if (settings.bgMode && document.visibilityState === 'visible') {
+    try {
+      if (!wakeLockSentinel) {
+        wakeLockSentinel = await wl.request('screen');
+      }
+      bgStatusText.textContent = 'Active — screen kept awake & Hello Navi ready.';
+    } catch {
+      bgStatusText.textContent = 'Could not lock screen awake (check battery saver).';
+    }
+  } else {
+    try { await wakeLockSentinel?.release(); } catch {}
+    wakeLockSentinel = null;
+    bgStatusText.textContent = 'Keeps screen wake-lock & listener alive while running.';
+  }
+}
+
+async function refreshPermissionBadges(): Promise<void> {
+  if (!navigator.permissions?.query) return;
+  for (const [name, el] of [
+    ['microphone', permMicState],
+    ['camera', permCamState],
+  ] as const) {
+    try {
+      const st = await navigator.permissions.query({ name: name as PermissionName });
+      el.textContent = st.state;
+      st.onchange = () => { el.textContent = st.state; };
+    } catch {
+      el.textContent = '?';
+    }
+  }
+}
+
+async function requestMediaPermission(kind: 'audio' | 'video'): Promise<void> {
+  if (!navigator.mediaDevices?.getUserMedia) {
+    localLog('warn', 'Permission unavailable', 'Open over HTTPS or install the Android APK.');
+    return;
+  }
+  try {
+    const s = await navigator.mediaDevices.getUserMedia(kind === 'audio' ? { audio: true } : { video: true });
+    s.getTracks().forEach((t) => t.stop());
+    localLog('cmd', `${kind === 'audio' ? 'Microphone' : 'Camera'} allowed`);
+  } catch (err) {
+    localLog('warn', `${kind === 'audio' ? 'Microphone' : 'Camera'} denied`, String(err));
+  }
+  void refreshPermissionBadges();
+}
+
+function maybeNotifyBackground(): void {
+  if (!settings.notifications || !settings.bgMode || !('Notification' in window)) return;
+  if (Notification.permission !== 'granted') return;
+  try {
+    const n = new Notification('Navi is waiting in background', {
+      body: settings.wakeWord ? 'Tap to resume "Hello Navi" listening.' : 'Tap to return to Navi.',
+      icon: '/icon.svg',
+      tag: 'navi-bg',
+    });
+    n.onclick = () => {
+      window.focus();
+      n.close();
+    };
+  } catch {
+    // ignore notification errors
+  }
+}
+
+function applySettingsUi(): void {
+  chkWakeWord.checked = settings.wakeWord;
+  chkBgMode.checked = settings.bgMode;
+  chkNotifications.checked = settings.notifications;
+  chkMiniMascot.checked = settings.miniMascot;
+  chkSpeakReplies.checked = settings.speak;
+  speakEnabled = settings.speak;
+  updateSpeakButton();
+  miniMascotDock.hidden = !settings.miniMascot;
+  if (typeof settings.miniRight === 'number' && typeof settings.miniBottom === 'number') {
+    miniMascotDock.style.right = `${Math.max(8, Math.min(window.innerWidth - 72, settings.miniRight))}px`;
+    miniMascotDock.style.bottom = `${Math.max(8, Math.min(window.innerHeight - 72, settings.miniBottom))}px`;
+  }
+  notifStatusText.textContent =
+    'Notification' in window
+      ? `Status: ${Notification.permission}`
+      : 'Notifications not supported on this browser.';
+  updateWakeUi();
+  void syncWakeLock();
+}
+
+btnShowSettings.addEventListener('click', () => {
+  stopQrScanner();
+  pairCard.hidden = true;
+  settingsCard.hidden = !settingsCard.hidden;
+  void refreshPermissionBadges();
+});
+btnCloseSettings.addEventListener('click', () => { settingsCard.hidden = true; });
+
+chkWakeWord.addEventListener('change', async () => {
+  settings.wakeWord = chkWakeWord.checked;
+  saveSettings();
+  if (settings.wakeWord) {
+    await requestMediaPermission('audio');
+    startWakeWord();
+  } else {
+    stopWakeWord();
+    setAllMoods('idle');
+  }
+});
+
+chkBgMode.addEventListener('change', () => {
+  settings.bgMode = chkBgMode.checked;
+  saveSettings();
+  void syncWakeLock();
+});
+
+chkNotifications.addEventListener('change', async () => {
+  if (chkNotifications.checked && 'Notification' in window && Notification.permission !== 'granted') {
+    const res = await Notification.requestPermission().catch(() => 'denied');
+    settings.notifications = res === 'granted';
+    chkNotifications.checked = settings.notifications;
+  } else {
+    settings.notifications = chkNotifications.checked;
+  }
+  saveSettings();
+  applySettingsUi();
+});
+
+chkMiniMascot.addEventListener('change', () => {
+  settings.miniMascot = chkMiniMascot.checked;
+  saveSettings();
+  miniMascotDock.hidden = !settings.miniMascot;
+});
+
+chkSpeakReplies.addEventListener('change', () => {
+  settings.speak = chkSpeakReplies.checked;
+  speakEnabled = settings.speak;
+  saveSettings();
+  updateSpeakButton();
+});
+
+btnPermMic.addEventListener('click', () => void requestMediaPermission('audio'));
+btnPermCam.addEventListener('click', () => void requestMediaPermission('video'));
+
+// Draggable Floating Mini Mascot + Quick Mini Tasks Drawer
+(() => {
+  let dragging = false;
+  let moved = false;
+  let startX = 0;
+  let startY = 0;
+  let startRight = 16;
+  let startBottom = 18;
+
+  miniFab.addEventListener('pointerdown', (e) => {
+    dragging = true;
+    moved = false;
+    startX = e.clientX;
+    startY = e.clientY;
+    const rect = miniMascotDock.getBoundingClientRect();
+    startRight = window.innerWidth - rect.right;
+    startBottom = window.innerHeight - rect.bottom;
+    miniFab.setPointerCapture(e.pointerId);
+  });
+
+  miniFab.addEventListener('pointermove', (e) => {
+    if (!dragging) return;
+    const dx = e.clientX - startX;
+    const dy = e.clientY - startY;
+    if (Math.hypot(dx, dy) > 6) moved = true;
+    if (!moved) return;
+    const nextRight = Math.max(8, Math.min(window.innerWidth - 72, startRight - dx));
+    const nextBottom = Math.max(8, Math.min(window.innerHeight - 72, startBottom - dy));
+    miniMascotDock.style.right = `${nextRight}px`;
+    miniMascotDock.style.bottom = `${nextBottom}px`;
+    settings.miniRight = nextRight;
+    settings.miniBottom = nextBottom;
+  });
+
+  const endDrag = () => {
+    if (!dragging) return;
+    dragging = false;
+    if (moved) {
+      saveSettings();
+    } else {
+      miniDrawer.hidden = !miniDrawer.hidden;
+      miniMascot.setMood(miniDrawer.hidden ? (settings.wakeWord ? 'listening' : 'idle') : 'happy', 900);
+    }
+  };
+  miniFab.addEventListener('pointerup', endDrag);
+  miniFab.addEventListener('pointercancel', endDrag);
+})();
+
+btnMiniClose.addEventListener('click', () => { miniDrawer.hidden = true; });
+miniBtnMic.addEventListener('click', () => {
+  miniDrawer.hidden = true;
+  btnVoice.click();
+});
+miniBtnWake.addEventListener('click', () => {
+  chkWakeWord.checked = !chkWakeWord.checked;
+  chkWakeWord.dispatchEvent(new Event('change'));
+});
+miniBtnTime.addEventListener('click', () => {
+  miniDrawer.hidden = true;
+  void sendCommand({ text: 'what time is it' });
+});
+miniBtnBattery.addEventListener('click', async () => {
+  miniDrawer.hidden = true;
+  const nav = navigator as unknown as {
+    getBattery?: () => Promise<{ level: number; charging: boolean }>;
+  };
+  if (nav.getBattery) {
+    try {
+      const b = await nav.getBattery();
+      const msg = `Battery is ${Math.round(b.level * 100)}%${b.charging ? ' and charging.' : '.'}`;
+      localLog('cmd', 'Battery', msg);
+      speak(msg);
+      setAllMoods('happy', 1500);
+      return;
+    } catch {}
+  }
+  localLog('info', 'Battery', 'Battery API is not exposed in this browser.');
+});
+miniBtnNotes.addEventListener('click', () => {
+  miniDrawer.hidden = true;
+  void sendCommand({ text: 'notes' });
+});
+miniBtnYoutube.addEventListener('click', () => {
+  miniDrawer.hidden = true;
+  void sendCommand({ text: 'open youtube' });
+});
+miniBtnScan.addEventListener('click', () => {
+  miniDrawer.hidden = true;
+  void startQrScanner();
+});
+miniBtnSettings.addEventListener('click', () => {
+  miniDrawer.hidden = true;
+  settingsCard.hidden = false;
+  void refreshPermissionBadges();
 });
 btnClearLog.addEventListener('click', () => {
   logList.innerHTML = '<div class="muted center">Log cleared.</div>';
@@ -923,11 +1513,18 @@ btnInstallApp.addEventListener('click', async () => {
 
 // Auto-reconnect immediately when phone wakes up or switches between Wi-Fi and mobile data
 document.addEventListener('visibilitychange', () => {
-  if (document.visibilityState === 'visible' && token && effectiveHubBase() && !isConnectedToDesktop()) {
-    connectWs();
+  if (document.visibilityState === 'visible') {
+    void syncWakeLock();
+    if (settings.wakeWord && !wakeActive) startWakeWord();
+    if (token && effectiveHubBase() && !isConnectedToDesktop() && reconnectAttempts < 3) {
+      connectWs();
+    }
+  } else {
+    maybeNotifyBackground();
   }
 });
 window.addEventListener('online', () => {
+  reconnectAttempts = 0;
   if (token && effectiveHubBase() && !isConnectedToDesktop()) {
     connectWs();
   }
@@ -959,3 +1556,7 @@ if (token && effectiveHubBase()) {
 } else {
   setDesktopModeUi(false);
 }
+
+applySettingsUi();
+void refreshPermissionBadges();
+if (settings.wakeWord) startWakeWord();
