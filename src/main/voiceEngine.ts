@@ -78,7 +78,10 @@ try {
     'notepad', 'calculator', 'explorer', 'file explorer', 'paint', 'task manager',
     'terminal', 'powershell', 'cmd', 'settings', 'vs code', 'vscode', 'code',
     'chrome', 'edge', 'firefox', 'brave', 'word', 'excel', 'powerpoint', 'clock', 'camera', 'snipping tool',
-    'downloads', 'desktop', 'documents', 'pictures', 'music', 'videos', 'navi folder', 'tab', 'window'
+    'downloads', 'desktop', 'documents', 'pictures', 'music', 'videos', 'navi folder', 'tab', 'window',
+    'wifi settings', 'bluetooth settings', 'sound settings', 'display settings', 'battery settings',
+    'privacy settings', 'camera settings', 'microphone settings', 'apps settings', 'update settings',
+    'network settings', 'storage settings', 'notification settings', 'theme settings', 'dark mode settings'
   )) {
     $targets.Add($t)
   }
@@ -99,21 +102,49 @@ try {
   $engine.LoadGrammar($dictation)
 
   $customGrammar = $null
-  $listening = $false
-  $wantListening = $false
-  $isSpeaking = $false
+  # Synchronized state shared safely across PowerShell event subscriber scopes!
+  $script:vs = [hashtable]::Synchronized(@{
+    listening = $false
+    wantListening = $false
+    isSpeaking = $false
+  })
+
+  function Start-NaviRecognition {
+    if ($script:vs.listening -or $script:vs.isSpeaking) { return }
+    try {
+      $engine.RecognizeAsync([System.Speech.Recognition.RecognizeMode]::Multiple)
+      $script:vs.listening = $true
+    } catch {
+      if ($_.Exception.Message -match 'while the recognizer is doing recognition') {
+        $script:vs.listening = $true
+      } else {
+        throw
+      }
+    }
+  }
+
+  function Stop-NaviRecognition {
+    if (-not $script:vs.listening) { return }
+    try { $engine.RecognizeAsyncCancel() } catch {}
+    $script:vs.listening = $false
+  }
+
+  # Track actual completion so restarting never races RecognizeAsyncCancel
+  Register-ObjectEvent -InputObject $engine -EventName RecognizeCompleted -MessageData $script:vs -Action {
+    $Event.MessageData.listening = $false
+  } | Out-Null
 
   # Live partial transcript while user is speaking!
-  Register-ObjectEvent -InputObject $engine -EventName SpeechHypothesized -Action {
-    if ($isSpeaking) { return }
+  Register-ObjectEvent -InputObject $engine -EventName SpeechHypothesized -MessageData $script:vs -Action {
+    if ($Event.MessageData.isSpeaking) { return }
     $res = $Event.SourceEventArgs.Result
     if ($null -eq $res -or [string]::IsNullOrWhiteSpace($res.Text)) { return }
     $obj = @{ type = 'hearing'; text = $res.Text.Trim() } | ConvertTo-Json -Compress
     [Console]::Out.WriteLine($obj)
   } | Out-Null
 
-  Register-ObjectEvent -InputObject $engine -EventName SpeechRecognized -Action {
-    if ($isSpeaking) { return }
+  Register-ObjectEvent -InputObject $engine -EventName SpeechRecognized -MessageData $script:vs -Action {
+    if ($Event.MessageData.isSpeaking) { return }
     $res = $Event.SourceEventArgs.Result
     if ($null -eq $res -or [string]::IsNullOrWhiteSpace($res.Text)) { return }
     $gName = if ($res.Grammar) { $res.Grammar.Name } else { '' }
@@ -130,14 +161,19 @@ try {
     [Console]::Out.WriteLine($obj)
   } | Out-Null
 
-  Register-ObjectEvent -InputObject $synth -EventName SpeakCompleted -Action {
-    $isSpeaking = $false
-    if ($wantListening -and -not $listening) {
-      Start-Sleep -Milliseconds 180
+  Register-ObjectEvent -InputObject $synth -EventName SpeakCompleted -MessageData $script:vs -Action {
+    $st = $Event.MessageData
+    $st.isSpeaking = $false
+    if ($st.wantListening -and -not $st.listening) {
+      Start-Sleep -Milliseconds 220
       try {
         $engine.RecognizeAsync([System.Speech.Recognition.RecognizeMode]::Multiple)
-        $listening = $true
-      } catch {}
+        $st.listening = $true
+      } catch {
+        if ($_.Exception.Message -match 'while the recognizer is doing recognition') {
+          $st.listening = $true
+        }
+      }
     }
     [Console]::Out.WriteLine('{"type":"spoke"}')
   } | Out-Null
@@ -151,36 +187,27 @@ try {
       $cmd = $line | ConvertFrom-Json
       switch ($cmd.op) {
         'start' {
-          $wantListening = $true
-          if (-not $listening -and -not $isSpeaking) {
-            $engine.RecognizeAsync([System.Speech.Recognition.RecognizeMode]::Multiple)
-            $listening = $true
-          }
+          $script:vs.wantListening = $true
+          Start-NaviRecognition
           [Console]::Out.WriteLine('{"type":"status","state":"listening"}')
         }
         'stop' {
-          $wantListening = $false
-          if ($listening) {
-            $engine.RecognizeAsyncCancel()
-            $listening = $false
-          }
+          $script:vs.wantListening = $false
+          Stop-NaviRecognition
           [Console]::Out.WriteLine('{"type":"status","state":"idle"}')
         }
         'speak' {
           $msg = [string]$cmd.text
           if (-not [string]::IsNullOrWhiteSpace($msg)) {
-            if ($listening) {
-              try { $engine.RecognizeAsyncCancel() } catch {}
-              $listening = $false
-            }
-            $isSpeaking = $true
+            Stop-NaviRecognition
+            $script:vs.isSpeaking = $true
             $synth.SpeakAsyncCancelAll()
             $synth.SpeakAsync($msg) | Out-Null
           }
         }
         'quiet' {
           $synth.SpeakAsyncCancelAll()
-          $isSpeaking = $false
+          $script:vs.isSpeaking = $false
         }
         'phrases' {
           if ($null -ne $customGrammar) {

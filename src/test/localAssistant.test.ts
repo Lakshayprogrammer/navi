@@ -172,3 +172,49 @@ test('LocalAssistant runs zero-sign-in work commands, notes, search, open URL, a
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
 });
+
+test('LocalAssistant supports YouTube search + Nth video picking and deep Windows Settings', async () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'navi-yt-settings-'));
+  const opened: string[] = [];
+  const assistant = new LocalAssistant({
+    notesPath: path.join(tmpDir, 'notes.json'),
+    userHome: tmpDir,
+    ollamaUrl: 'http://127.0.0.1:1',
+    resolveYouTubeVideos: async () => [
+      'https://www.youtube.com/watch?v=VIDEO_ONE_1&autoplay=1',
+      'https://www.youtube.com/watch?v=VIDEO_TWO_2&autoplay=1',
+      'https://www.youtube.com/watch?v=VIDEO_THREE&autoplay=1',
+    ],
+    openExternal: async (url) => {
+      opened.push(url);
+    },
+    refreshPreview: async () => {},
+    dispatchDesktop: async () => true,
+    onLabel: () => {},
+    onLog: () => {},
+    getStatusSummary: () => 'ok',
+  });
+
+  try {
+    assert.equal((await assistant.run('open youtube and search lofi beats', 'desktop')).ok, true);
+    assert.match(opened[0], /youtube\.com\/results\?search_query=lofi%20beats/);
+
+    assert.equal((await assistant.run('open video 2', 'desktop')).ok, true);
+    assert.equal(opened[1], 'https://www.youtube.com/watch?v=VIDEO_TWO_2&autoplay=1');
+
+    assert.equal((await assistant.run('open third video', 'phone')).ok, true);
+    assert.equal(opened[2], 'https://www.youtube.com/watch?v=VIDEO_THREE&autoplay=1');
+
+    assert.equal((await assistant.run('open wifi settings', 'desktop')).ok, true);
+    assert.equal(opened[3], 'ms-settings:network-wifi');
+
+    assert.equal((await assistant.run('bluetooth settings', 'desktop')).ok, true);
+    assert.equal(opened[4], 'ms-settings:bluetooth');
+
+    assert.equal((await assistant.run('open camera settings', 'desktop')).ok, true);
+    assert.equal(opened[5], 'ms-settings:privacy-webcam');
+  } finally {
+    assistant.dispose();
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});

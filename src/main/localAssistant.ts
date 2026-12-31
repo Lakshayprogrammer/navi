@@ -13,6 +13,7 @@ export interface LocalAssistantDeps {
   userHome?: string;
   ollamaUrl?: string;
   resolveYouTubeVideo?: (query: string) => Promise<string | null>;
+  resolveYouTubeVideos?: (query: string) => Promise<string[]>;
   captureScreen?: () => Promise<string | null>;
   openExternal: (url: string) => Promise<void>;
   openPath?: (targetPath: string) => Promise<string>;
@@ -114,15 +115,68 @@ const SITE_SHORTCUTS: Record<string, string> = {
   figma: 'https://www.figma.com',
 };
 
+const WIN_SETTINGS: Record<string, { uri: string; label: string }> = {
+  wifi: { uri: 'ms-settings:network-wifi', label: 'Wi-Fi settings' },
+  'wi-fi': { uri: 'ms-settings:network-wifi', label: 'Wi-Fi settings' },
+  network: { uri: 'ms-settings:network-status', label: 'Network settings' },
+  internet: { uri: 'ms-settings:network-status', label: 'Network settings' },
+  hotspot: { uri: 'ms-settings:network-mobilehotspot', label: 'Mobile hotspot settings' },
+  'mobile hotspot': { uri: 'ms-settings:network-mobilehotspot', label: 'Mobile hotspot settings' },
+  vpn: { uri: 'ms-settings:network-vpn', label: 'VPN settings' },
+  'airplane mode': { uri: 'ms-settings:network-airplanemode', label: 'Airplane mode settings' },
+  bluetooth: { uri: 'ms-settings:bluetooth', label: 'Bluetooth settings' },
+  sound: { uri: 'ms-settings:sound', label: 'Sound settings' },
+  audio: { uri: 'ms-settings:sound', label: 'Sound settings' },
+  volume: { uri: 'ms-settings:sound', label: 'Sound settings' },
+  display: { uri: 'ms-settings:display', label: 'Display settings' },
+  screen: { uri: 'ms-settings:display', label: 'Display settings' },
+  brightness: { uri: 'ms-settings:display', label: 'Display & brightness settings' },
+  monitor: { uri: 'ms-settings:display', label: 'Display settings' },
+  battery: { uri: 'ms-settings:batterysaver', label: 'Battery settings' },
+  power: { uri: 'ms-settings:powersleep', label: 'Power & sleep settings' },
+  sleep: { uri: 'ms-settings:powersleep', label: 'Power & sleep settings' },
+  privacy: { uri: 'ms-settings:privacy', label: 'Privacy settings' },
+  security: { uri: 'ms-settings:windowsdefender', label: 'Windows Security' },
+  microphone: { uri: 'ms-settings:privacy-microphone', label: 'Microphone privacy settings' },
+  mic: { uri: 'ms-settings:privacy-microphone', label: 'Microphone privacy settings' },
+  camera: { uri: 'ms-settings:privacy-webcam', label: 'Camera privacy settings' },
+  webcam: { uri: 'ms-settings:privacy-webcam', label: 'Camera privacy settings' },
+  apps: { uri: 'ms-settings:appsfeatures', label: 'Installed apps settings' },
+  'installed apps': { uri: 'ms-settings:appsfeatures', label: 'Installed apps settings' },
+  startup: { uri: 'ms-settings:startupapps', label: 'Startup apps settings' },
+  update: { uri: 'ms-settings:windowsupdate', label: 'Windows Update' },
+  updates: { uri: 'ms-settings:windowsupdate', label: 'Windows Update' },
+  'windows update': { uri: 'ms-settings:windowsupdate', label: 'Windows Update' },
+  notifications: { uri: 'ms-settings:notifications', label: 'Notifications settings' },
+  notification: { uri: 'ms-settings:notifications', label: 'Notifications settings' },
+  storage: { uri: 'ms-settings:storagesense', label: 'Storage settings' },
+  disk: { uri: 'ms-settings:storagesense', label: 'Storage settings' },
+  theme: { uri: 'ms-settings:colors', label: 'Theme & colors settings' },
+  'dark mode': { uri: 'ms-settings:colors', label: 'Colors & dark mode settings' },
+  'light mode': { uri: 'ms-settings:colors', label: 'Colors & light mode settings' },
+  colors: { uri: 'ms-settings:colors', label: 'Colors settings' },
+  wallpaper: { uri: 'ms-settings:personalization-background', label: 'Wallpaper settings' },
+  personalization: { uri: 'ms-settings:personalization', label: 'Personalization settings' },
+  language: { uri: 'ms-settings:regionlanguage', label: 'Language settings' },
+  keyboard: { uri: 'ms-settings:typing', label: 'Keyboard & typing settings' },
+  mouse: { uri: 'ms-settings:mousetouchpad', label: 'Mouse & touchpad settings' },
+  date: { uri: 'ms-settings:dateandtime', label: 'Date & time settings' },
+  time: { uri: 'ms-settings:dateandtime', label: 'Date & time settings' },
+  accessibility: { uri: 'ms-settings:easeofaccess', label: 'Accessibility settings' },
+  accounts: { uri: 'ms-settings:yourinfo', label: 'Account settings' },
+  devices: { uri: 'ms-settings:connecteddevices', label: 'Connected devices settings' },
+};
+
 const HELP_TEXT = [
   'Wake words: navi | hay navi | hey navi | ok navi | hello navi',
   'Open/Close: open youtube/chrome/code/notepad/whatsapp/navi folder  |  close chrome/notepad/tab/window',
-  'Search: search <q> | search youtube/github/amazon/maps/gmail/drive/wiki for <q> | play <song>',
-  'Chat on your behalf: chat <msg> | whatsapp <phone>: <msg> | message <person> saying <msg> | send it',
-  'Mail & Replies: check mail | unread mail | reply mail <details> | email <addr> subject <s> body <b>',
+  'YouTube: search youtube <q> | open youtube and search <q> | play <video> | open video 2 (after search)',
+  'Settings: open wifi/bluetooth/sound/display/battery/camera/mic/apps/update/dark mode settings',
+  'Search: search <q> | search github/amazon/maps/gmail/drive/wiki for <q>',
+  'Chat/Mail: chat <msg> | whatsapp <phone>: <msg> | send it | check mail | reply mail <details>',
   'Train Navi: teach <phrase> => <step 1>; <step 2> | tasks | forget <phrase>',
-  'Annotations: circle x,y,r [label] | highlight x,y,w,h [label] | arrow x1,y1,x2,y2 [label] | clear annotations',
-  'Media/Browser: pause | resume | next song | volume up/down | new tab | close tab | scroll down/up | copy | paste | save',
+  'Diagnostics: analyze logs | health check | diagnostics',
+  'Media/Browser: pause | resume | next song | volume up/down | new tab | close tab | scroll down/up',
 ].join('\n');
 
 const QUICK_KEYS: Record<string, { key: string; label: string }> = {
@@ -184,7 +238,7 @@ const QUICK_KEYS: Record<string, { key: string; label: string }> = {
   'close window': { key: 'alt+f4', label: 'Closed window' },
 };
 
-async function fetchFirstYouTubeVideoUrl(query: string): Promise<string | null> {
+async function fetchYouTubeVideoUrls(query: string, limit = 5): Promise<string[]> {
   try {
     const searchUrl = `https://www.youtube.com/results?search_query=${encodeURIComponent(query)}`;
     const res = await fetch(searchUrl, {
@@ -194,15 +248,42 @@ async function fetchFirstYouTubeVideoUrl(query: string): Promise<string | null> 
       },
       signal: AbortSignal.timeout(4500),
     });
-    if (!res.ok) return null;
+    if (!res.ok) return [];
     const html = await res.text();
-    const match = /"videoRenderer":\{"videoId":"([A-Za-z0-9_-]{11})"/.exec(html);
-    if (match?.[1]) return `https://www.youtube.com/watch?v=${match[1]}&autoplay=1`;
-    const fallback = /"videoId":"([A-Za-z0-9_-]{11})"/.exec(html);
-    return fallback?.[1] ? `https://www.youtube.com/watch?v=${fallback[1]}&autoplay=1` : null;
+    const urls: string[] = [];
+    const seen = new Set<string>();
+    const re = /"videoRenderer":\{"videoId":"([A-Za-z0-9_-]{11})"/g;
+    let m: RegExpExecArray | null;
+    while ((m = re.exec(html)) !== null && urls.length < limit) {
+      if (!seen.has(m[1])) {
+        seen.add(m[1]);
+        urls.push(`https://www.youtube.com/watch?v=${m[1]}&autoplay=1`);
+      }
+    }
+    if (urls.length === 0) {
+      const fb = /"videoId":"([A-Za-z0-9_-]{11})"/.exec(html);
+      if (fb?.[1]) urls.push(`https://www.youtube.com/watch?v=${fb[1]}&autoplay=1`);
+    }
+    return urls;
   } catch {
-    return null;
+    return [];
   }
+}
+
+async function fetchFirstYouTubeVideoUrl(query: string): Promise<string | null> {
+  const list = await fetchYouTubeVideoUrls(query, 1);
+  return list[0] ?? null;
+}
+
+function parseOrdinalIndex(token: string): number {
+  const t = token.toLowerCase();
+  if (t === 'first' || t === '1st' || t === '1') return 0;
+  if (t === 'second' || t === '2nd' || t === '2') return 1;
+  if (t === 'third' || t === '3rd' || t === '3') return 2;
+  if (t === 'fourth' || t === '4th' || t === '4') return 3;
+  if (t === 'fifth' || t === '5th' || t === '5') return 4;
+  const n = Number(t);
+  return Number.isFinite(n) && n >= 1 ? Math.min(9, n - 1) : 0;
 }
 
 function defaultCloseProcess(imageName: string): Promise<boolean> {
@@ -218,12 +299,23 @@ export class LocalAssistant {
   private readonly userHome: string;
   private readonly ollamaUrl: string;
   private readonly resolveYouTubeVideo: (query: string) => Promise<string | null>;
+  private readonly resolveYouTubeVideos: (query: string) => Promise<string[]>;
   private readonly closeProcess: (imageName: string) => Promise<boolean>;
+  private lastYouTubeVideos: string[] = [];
+  private lastYouTubeQuery = '';
 
   constructor(private readonly deps: LocalAssistantDeps) {
     this.userHome = deps.userHome ?? os.homedir();
     this.ollamaUrl = deps.ollamaUrl ?? 'http://127.0.0.1:11434';
     this.resolveYouTubeVideo = deps.resolveYouTubeVideo ?? fetchFirstYouTubeVideoUrl;
+    this.resolveYouTubeVideos =
+      deps.resolveYouTubeVideos ??
+      (deps.resolveYouTubeVideo
+        ? async (q) => {
+            const one = await deps.resolveYouTubeVideo!(q);
+            return one ? [one] : [];
+          }
+        : fetchYouTubeVideoUrls);
     this.closeProcess = deps.closeProcess ?? defaultCloseProcess;
   }
 
@@ -658,6 +750,75 @@ export class LocalAssistant {
       return { ok, message: `Searching page for "${q}"` };
     }
 
+    // Deep Windows Settings shortcuts: "open wifi settings", "bluetooth settings", "go to sound settings", etc.
+    const settingsMatch = /^(?:(?:open|launch|go\s+to|show)\s+)?(.+?)\s+settings?$/i.exec(text);
+    if (settingsMatch) {
+      const sKey = settingsMatch[1].trim().toLowerCase();
+      if (sKey in WIN_SETTINGS) {
+        const target = WIN_SETTINGS[sKey];
+        await this.deps.openExternal(target.uri);
+        return this.respond(`${tag} Opened ${target.label}`, `Opening ${target.label}.`);
+      }
+    }
+
+    // Compound YouTube commands: "open youtube and search lo-fi", "search lo-fi on youtube", "youtube search lo-fi"
+    const ytSearchNatural =
+      /^(?:open\s+youtube\s+(?:and\s+)?search(?:\s+for)?|search\s+youtube\s+(?:for\s+)?|youtube\s+search(?:\s+for)?|find\s+on\s+youtube)\s+(.+)$/i.exec(
+        text,
+      ) ?? /^search\s+(.+?)\s+on\s+youtube$/i.exec(text);
+    if (ytSearchNatural) {
+      const q = ytSearchNatural[1].trim();
+      this.lastYouTubeQuery = q;
+      this.lastYouTubeVideos = await this.resolveYouTubeVideos(q);
+      await this.deps.openExternal(`https://www.youtube.com/results?search_query=${encodeURIComponent(q)}`);
+      return this.respond(
+        `${tag} Search YouTube`,
+        `Searching YouTube for ${q}. Say "open video 1", "open video 2", or "open video 3" to play a result.`,
+      );
+    }
+
+    // Pick Nth video from the most recent YouTube search: "open video 2", "play second video", "open 3rd video"
+    const ytPickMatch =
+      /^(?:open|play|watch)\s+(?:the\s+)?(?:(first|second|third|fourth|fifth|1st|2nd|3rd|4th|5th)\s+video|video\s+(?:number\s+)?(\d+))(?:\s+(?:for|of|about|on\s+youtube)\s+(.+))?$/i.exec(
+        text,
+      );
+    if (ytPickMatch) {
+      const idx = parseOrdinalIndex(ytPickMatch[1] ?? ytPickMatch[2] ?? '1');
+      const inlineQuery = ytPickMatch[3]?.trim();
+      let list = this.lastYouTubeVideos;
+      if (inlineQuery) {
+        this.lastYouTubeQuery = inlineQuery;
+        list = await this.resolveYouTubeVideos(inlineQuery);
+        this.lastYouTubeVideos = list;
+      } else if (list.length === 0 && this.lastYouTubeQuery) {
+        list = await this.resolveYouTubeVideos(this.lastYouTubeQuery);
+        this.lastYouTubeVideos = list;
+      }
+      const chosen = list[idx] ?? list[0];
+      if (chosen) {
+        await this.deps.openExternal(chosen);
+        return this.respond(`${tag} Playing video #${idx + 1}`, `Opening YouTube video #${idx + 1}.`);
+      }
+      return this.respond('Navi', 'Search YouTube first, e.g. "search youtube lofi beats".', 'warn');
+    }
+
+    // Direct play / watch specific video on YouTube
+    const playDirectMatch =
+      /^(?:play|watch)\s+(.+?)(?:\s+on\s+youtube)?$/i.exec(text) ??
+      /^(?:open)\s+(?:video\s+)?(.+?)\s+on\s+youtube$/i.exec(text);
+    if (playDirectMatch) {
+      const q = playDirectMatch[1].trim();
+      this.lastYouTubeQuery = q;
+      const list = await this.resolveYouTubeVideos(q);
+      this.lastYouTubeVideos = list;
+      if (list[0]) {
+        await this.deps.openExternal(list[0]);
+        return this.respond(`${tag} Playing`, `Playing ${q} on YouTube.`);
+      }
+      await this.deps.openExternal(`https://www.youtube.com/results?search_query=${encodeURIComponent(q)}`);
+      return this.respond(`${tag} YouTube`, `Searching YouTube for ${q}.`);
+    }
+
     // Multi-site search
     const siteSearchMatch = /^search\s+(youtube|github|amazon|maps|gmail|mail|drive|wikipedia|wiki)\s+(?:for\s+)?(.+)$/i.exec(
       text,
@@ -678,18 +839,6 @@ export class LocalAssistant {
       };
       await this.deps.openExternal(urlMap[site]);
       return this.respond(`${tag} Search ${site}`, `Searching ${site} for ${q}.`);
-    }
-
-    const playMatch = /^play\s+(.+)$/i.exec(text);
-    if (playMatch) {
-      const q = playMatch[1].trim();
-      const watchUrl = await this.resolveYouTubeVideo(q);
-      if (watchUrl) {
-        await this.deps.openExternal(watchUrl);
-        return this.respond(`${tag} Playing`, `Playing ${q} on YouTube.`);
-      }
-      await this.deps.openExternal(`https://www.youtube.com/results?search_query=${encodeURIComponent(q)}`);
-      return this.respond(`${tag} YouTube`, `Searching YouTube for ${q}.`);
     }
 
     const searchMatch = /^(?:search|google|wiki|wikipedia)\s+(?:for\s+)?(.+)$/i.exec(text);
