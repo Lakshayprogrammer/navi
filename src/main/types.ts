@@ -131,6 +131,7 @@ export interface BrainConfigInfo {
   provider: BrainProvider;
   baseUrl: string;
   model: string;
+  visionEnabled: boolean;
   hasApiKey: boolean;
 }
 
@@ -139,6 +140,7 @@ export interface BrainSavePayload {
   provider: BrainProvider;
   baseUrl: string;
   model: string;
+  visionEnabled?: boolean;
   apiKey?: string;
   clearApiKey?: boolean;
 }
@@ -149,6 +151,12 @@ export interface BrainTestResult {
   model?: string;
   latencyMs?: number;
 }
+
+export type OverlayAnnotation =
+  | { kind: 'clear' }
+  | { kind: 'circle'; x: number; y: number; r: number; label?: string; color?: string; normalized?: boolean }
+  | { kind: 'highlight'; x: number; y: number; w: number; h: number; label?: string; color?: string; normalized?: boolean }
+  | { kind: 'arrow'; x1: number; y1: number; x2: number; y2: number; label?: string; color?: string; normalized?: boolean };
 
 export interface TunnelStatusInfo {
   running: boolean;

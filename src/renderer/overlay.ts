@@ -1,12 +1,14 @@
-import type { CursorPayload, InkPayload, OverlayState } from './env.js';
+import type { CursorPayload, InkPayload, OverlayAnnotation, OverlayState } from './env.js';
 
 const canvas = document.getElementById('inkCanvas') as HTMLCanvasElement;
 const ctx = canvas.getContext('2d')!;
 const cursorEl = document.getElementById('virtualCursor') as HTMLDivElement;
+const pill = document.getElementById('pill') as HTMLDivElement;
 const pillText = document.getElementById('pillText') as HTMLSpanElement;
 const pillMode = document.getElementById('pillMode') as HTMLSpanElement;
 
 let clearLabelTimer: number | null = null;
+let fadeAnnotTimer: number | null = null;
 
 function resizeCanvas(): void {
   const dpr = window.devicePixelRatio || 1;
@@ -17,6 +19,106 @@ function resizeCanvas(): void {
 
 resizeCanvas();
 window.addEventListener('resize', resizeCanvas);
+
+function drawCalloutPill(text: string, x: number, y: number, color: string): void {
+  if (!text) return;
+  ctx.save();
+  ctx.font = '600 13px "Segoe UI", system-ui, sans-serif';
+  const padX = 10;
+  const textW = ctx.measureText(text).width;
+  const boxW = textW + padX * 2;
+  const boxH = 26;
+  const bx = Math.max(12, Math.min(window.innerWidth - boxW - 12, x - boxW / 2));
+  const by = Math.max(58, Math.min(window.innerHeight - boxH - 12, y));
+
+  ctx.fillStyle = 'rgba(11, 14, 22, 0.92)';
+  ctx.strokeStyle = color;
+  ctx.lineWidth = 1.5;
+  ctx.beginPath();
+  ctx.roundRect(bx, by, boxW, boxH, 999);
+  ctx.fill();
+  ctx.stroke();
+
+  ctx.fillStyle = '#f3f6fc';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(text, bx + padX, by + boxH / 2 + 0.5);
+  ctx.restore();
+}
+
+function drawAnnotation(a: OverlayAnnotation): void {
+  if (a.kind === 'clear') {
+    ctx.clearRect(0, 0, window.innerWidth, window.innerHeight);
+    return;
+  }
+
+  const w = window.innerWidth;
+  const h = window.innerHeight;
+  const nx = (v: number) => (a.normalized ? (v / 1000) * w : v);
+  const ny = (v: number) => (a.normalized ? (v / 1000) * h : v);
+  const color = a.color ?? '#38bdf8';
+
+  ctx.save();
+  ctx.strokeStyle = color;
+  ctx.shadowColor = color;
+  ctx.shadowBlur = 16;
+  ctx.lineWidth = 3.5;
+  ctx.lineCap = 'round';
+  ctx.lineJoin = 'round';
+
+  if (a.kind === 'circle') {
+    const cx = nx(a.x);
+    const cy = ny(a.y);
+    const radius = a.normalized ? (a.r / 1000) * Math.min(w, h) : a.r;
+    ctx.fillStyle = 'rgba(56, 189, 248, 0.10)';
+    ctx.beginPath();
+    ctx.arc(cx, cy, Math.max(18, radius), 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+    if (a.label) drawCalloutPill(a.label, cx, cy - Math.max(18, radius) - 34, color);
+  } else if (a.kind === 'highlight') {
+    const rx = nx(a.x);
+    const ry = ny(a.y);
+    const rw = nx(a.w);
+    const rh = ny(a.h);
+    ctx.fillStyle = 'rgba(129, 140, 248, 0.16)';
+    ctx.strokeStyle = '#818cf8';
+    ctx.shadowColor = '#818cf8';
+    ctx.beginPath();
+    ctx.roundRect(rx, ry, Math.max(24, rw), Math.max(24, rh), 12);
+    ctx.fill();
+    ctx.stroke();
+    if (a.label) drawCalloutPill(a.label, rx + rw / 2, ry - 34, '#818cf8');
+  } else if (a.kind === 'arrow') {
+    const x1 = nx(a.x1);
+    const y1 = ny(a.y1);
+    const x2 = nx(a.x2);
+    const y2 = ny(a.y2);
+    ctx.strokeStyle = '#34d399';
+    ctx.shadowColor = '#34d399';
+    ctx.beginPath();
+    ctx.moveTo(x1, y1);
+    ctx.lineTo(x2, y2);
+    ctx.stroke();
+
+    const angle = Math.atan2(y2 - y1, x2 - x1);
+    const headLen = 16;
+    ctx.beginPath();
+    ctx.moveTo(x2, y2);
+    ctx.lineTo(x2 - headLen * Math.cos(angle - Math.PI / 6), y2 - headLen * Math.sin(angle - Math.PI / 6));
+    ctx.moveTo(x2, y2);
+    ctx.lineTo(x2 - headLen * Math.cos(angle + Math.PI / 6), y2 - headLen * Math.sin(angle + Math.PI / 6));
+    ctx.stroke();
+    if (a.label) drawCalloutPill(a.label, x1, y1 - 32, '#34d399');
+  }
+
+  ctx.restore();
+
+  // Auto-fade old annotations after 18s so the screen stays clean
+  if (fadeAnnotTimer !== null) window.clearTimeout(fadeAnnotTimer);
+  fadeAnnotTimer = window.setTimeout(() => {
+    ctx.clearRect(0, 0, window.innerWidth, window.innerHeight);
+  }, 18_000);
+}
 
 function drawInk(ink: InkPayload, frameWidth: number, frameHeight: number): void {
   if (ink.clear) {
@@ -32,19 +134,15 @@ function drawInk(ink: InkPayload, frameWidth: number, frameHeight: number): void
   const size = ink.size || 4;
 
   if (ink.text) {
-    ctx.save();
-    ctx.font = `600 ${Math.max(14, Math.round(size * Math.min(sx, sy)))}px "Segoe UI", system-ui, sans-serif`;
-    ctx.fillStyle = color;
-    ctx.shadowColor = 'rgba(0,0,0,0.65)';
-    ctx.shadowBlur = 6;
-    ctx.fillText(ink.text, xy[0] * sx, xy[1] * sy);
-    ctx.restore();
+    drawCalloutPill(ink.text, xy[0] * sx, xy[1] * sy, color);
     return;
   }
 
   ctx.save();
   ctx.strokeStyle = color;
-  ctx.lineWidth = Math.max(2, size);
+  ctx.shadowColor = color;
+  ctx.shadowBlur = 10;
+  ctx.lineWidth = Math.max(2.5, size);
   ctx.lineCap = 'round';
   ctx.lineJoin = 'round';
   ctx.beginPath();
@@ -64,14 +162,16 @@ function updateCursor(payload: CursorPayload): void {
 }
 
 function updateState(state: OverlayState): void {
-  pillMode.textContent = state.controlEnabled ? 'CTRL' : 'RO';
+  pillMode.textContent = state.controlEnabled ? 'CTRL' : 'GUIDE';
   pillMode.classList.toggle('live', state.controlEnabled);
+  pill.classList.toggle('thinking', Boolean(state.label && /thinking|seeing/i.test(state.label)));
 
   if (state.label) {
     pillText.textContent = state.label;
     if (clearLabelTimer !== null) window.clearTimeout(clearLabelTimer);
     clearLabelTimer = window.setTimeout(() => {
       pillText.textContent = state.muted ? 'Mic muted' : 'Listening';
+      pill.classList.remove('thinking');
     }, 6500);
   } else if (state.sessionState === 'connecting') {
     pillText.textContent = 'Connecting…';
@@ -89,4 +189,5 @@ function updateState(state: OverlayState): void {
 
 window.dots.onOverlayState(updateState);
 window.dots.onOverlayInk(({ ink, frameWidth, frameHeight }) => drawInk(ink, frameWidth, frameHeight));
+window.dots.onOverlayAnnotation((annot) => drawAnnotation(annot));
 window.dots.onOverlayCursor(updateCursor);

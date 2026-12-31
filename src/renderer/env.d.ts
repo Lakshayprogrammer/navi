@@ -47,6 +47,12 @@ export interface InkPayload {
   text?: string;
 }
 
+export type OverlayAnnotation =
+  | { kind: 'clear' }
+  | { kind: 'circle'; x: number; y: number; r: number; label?: string; color?: string; normalized?: boolean }
+  | { kind: 'highlight'; x: number; y: number; w: number; h: number; label?: string; color?: string; normalized?: boolean }
+  | { kind: 'arrow'; x1: number; y1: number; x2: number; y2: number; label?: string; color?: string; normalized?: boolean };
+
 export interface CursorPayload {
   x: number;
   y: number;
@@ -74,48 +80,6 @@ export interface SignalingAnswer {
   sdp: string;
 }
 
-export type BrainProvider = 'ollama' | 'gemini' | 'groq' | 'openrouter' | 'openai' | 'custom';
-
-export interface BrainConfigInfo {
-  enabled: boolean;
-  provider: BrainProvider;
-  baseUrl: string;
-  model: string;
-  hasApiKey: boolean;
-}
-
-export interface BrainSavePayload {
-  enabled: boolean;
-  provider: BrainProvider;
-  baseUrl: string;
-  model: string;
-  apiKey?: string;
-  clearApiKey?: boolean;
-}
-
-export interface BrainTestResult {
-  ok: boolean;
-  message: string;
-  model?: string;
-  latencyMs?: number;
-}
-
-export interface TunnelStatusInfo {
-  running: boolean;
-  url: string | null;
-  pairUrl: string | null;
-  qrDataUrl: string | null;
-  error: string | null;
-  installed: boolean;
-}
-
-export interface NaviSkillInfo {
-  id: string;
-  trigger: string;
-  steps: string[];
-  description?: string;
-}
-
 export interface ConnectedDevice {
   id: string;
   name: string;
@@ -133,6 +97,50 @@ export interface PhoneHubStatus {
   connectedPhones: number;
   devices: ConnectedDevice[];
   addresses: string[];
+}
+
+export interface TunnelStatusInfo {
+  running: boolean;
+  url: string | null;
+  pairUrl: string | null;
+  qrDataUrl: string | null;
+  error: string | null;
+  installed: boolean;
+}
+
+export type BrainProvider = 'ollama' | 'gemini' | 'groq' | 'openrouter' | 'openai' | 'custom';
+
+export interface BrainConfigInfo {
+  enabled: boolean;
+  provider: BrainProvider;
+  baseUrl: string;
+  model: string;
+  visionEnabled: boolean;
+  hasApiKey: boolean;
+}
+
+export interface BrainSavePayload {
+  enabled: boolean;
+  provider: BrainProvider;
+  baseUrl: string;
+  model: string;
+  visionEnabled?: boolean;
+  apiKey?: string;
+  clearApiKey?: boolean;
+}
+
+export interface BrainTestResult {
+  ok: boolean;
+  message: string;
+  model?: string;
+  latencyMs?: number;
+}
+
+export interface NaviSkillInfo {
+  id: string;
+  trigger: string;
+  steps: string[];
+  description?: string;
 }
 
 export interface NaviApi {
@@ -178,6 +186,7 @@ export interface NaviApi {
   overlayStop: () => void;
   overlayToggleMute: () => void;
   overlayShowMain: () => void;
+  clearAnnotations: () => void;
   onLog: (cb: (entry: LogEntry) => void) => () => void;
   onProtocolSend: (cb: (raw: string) => void) => () => void;
   onProtocolReady: (cb: () => void) => () => void;
@@ -194,6 +203,7 @@ export interface NaviApi {
   onSkillsChanged: (cb: (skills: NaviSkillInfo[]) => void) => () => void;
   onOverlayState: (cb: (state: OverlayState) => void) => () => void;
   onOverlayInk: (cb: (payload: { ink: InkPayload; frameWidth: number; frameHeight: number }) => void) => () => void;
+  onOverlayAnnotation: (cb: (annotation: OverlayAnnotation) => void) => () => void;
   onOverlayCursor: (cb: (payload: CursorPayload) => void) => () => void;
   onOverlayToggleMute: (cb: () => void) => () => void;
 }

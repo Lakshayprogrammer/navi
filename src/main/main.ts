@@ -28,6 +28,7 @@ import type {
   InkPayload,
   LogEntry,
   LogLevel,
+  OverlayAnnotation,
   OverlayState,
   RemoteCommandPayload,
   SessionState,
@@ -84,6 +85,21 @@ function syncSkillsEverywhere(): void {
   voiceEngine?.setCustomPhrases(skillStore.triggers());
   naviHub?.broadcast({ type: 'skills', data: list });
   mainWindow?.webContents.send('event:skills', list);
+}
+
+async function captureScreenForVision(): Promise<string | null> {
+  try {
+    const sources = await desktopCapturer.getSources({
+      types: ['screen'],
+      thumbnailSize: { width: 1024, height: 576 },
+    });
+    const img = sources[0]?.thumbnail;
+    if (!img) return null;
+    const jpeg = img.toJPEG(72);
+    return `data:image/jpeg;base64,${jpeg.toString('base64')}`;
+  } catch {
+    return null;
+  }
 }
 
 async function refreshDesktopPreview(): Promise<void> {
@@ -433,6 +449,11 @@ function registerIpc(): void {
   });
   ipcMain.handle('mode:get', () => assistantMode);
 
+  // Screen annotation helper & test demo from UI
+  ipcMain.on('overlay:clearAnnotations', () => {
+    overlayWindow?.webContents.send('overlay:annotation', { kind: 'clear' });
+  });
+
   // Navi Brain (AI provider config, encrypted API key, test, memory reset)
   ipcMain.handle('brain:get', () => naviBrain.getConfig());
   ipcMain.handle('brain:save', (_event, payload: BrainSavePayload) => {
@@ -690,18 +711,34 @@ app.whenReady().then(() => {
     notesPath: path.join(app.getPath('userData'), 'navi-notes.json'),
     skillStore,
     brain: naviBrain,
+    captureScreen: captureScreenForVision,
     openExternal: (url) => shell.openExternal(url),
     openPath: (targetPath) => shell.openPath(targetPath),
     refreshPreview: refreshDesktopPreview,
     dispatchDesktop: (method, params) => desktopAdapter.dispatch(method, params),
     onLabel: (text) => pushOverlayState({ label: text, labelTs: Date.now() }),
+    onAnnotate: (annotation: OverlayAnnotation) => {
+      if (overlayWindow && !overlayWindow.isDestroyed()) {
+        if (!overlayWindow.isVisible()) overlayWindow.showInactive();
+        overlayWindow.webContents.send('overlay:annotation', annotation);
+      }
+    },
     onReply: (text) => {
       void voiceEngine?.speak(text);
+    },
+    onInterrupt: () => {
+      voiceEngine?.stopSpeaking();
+    },
+    onThinking: (thinking, label) => {
+      if (thinking && label) {
+        pushOverlayState({ visible: true, label, labelTs: Date.now() });
+      }
     },
     onSkillsChanged: syncSkillsEverywhere,
     onLog: emitLog,
     getStatusSummary: () =>
-      `Mode: ${assistantMode} | State: ${sessionState} | Voice: ${voiceEngine.isListening() ? 'LISTENING' : 'OFF'} | Tasks: ${skillStore.list().length} | Control: ${desktopAdapter.isControlEnabled() ? 'ON' : 'READ-ONLY'}`,
+      `Mode: ${assistantMode} | State: ${sessionState} | Voice: ${voiceEngine.isListening() ? 'LISTENING' : 'OFF'} | Vision: ${naviBrain.getConfig().visionEnabled ? 'ON' : 'OFF'} | Tasks: ${skillStore.list().length} | Control: ${desktopAdapter.isControlEnabled() ? 'ON' : 'GUIDE/RO'}`,
+    isGuideOnly: () => !desktopAdapter.isControlEnabled(),
   });
 
   naviHub = new NaviHub(path.join(__dirname, '..', 'mobile'), {

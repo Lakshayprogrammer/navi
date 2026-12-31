@@ -3,184 +3,283 @@
 <head>
   <meta charset="UTF-8" />
   <meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data:; style-src 'self'; script-src 'self';" />
-  <title>Navi — Desktop &amp; Phone Assistant</title>
+  <title>Navi — AI Desktop &amp; Phone Assistant</title>
   <link rel="stylesheet" href="styles.css" />
 </head>
 <body>
-  <div class="app">
-    <header class="topbar">
-      <div class="brand">
-        <span class="dots-orb" id="headerOrb" aria-hidden="true">
-          <i></i><i></i><i></i>
-        </span>
-        <div>
-          <h1>Navi</h1>
-          <p class="subtitle">Open-source work assistant · Desktop &amp; Phone</p>
-        </div>
+  <div class="shell">
+    <!-- Slim Left Navigation Rail -->
+    <aside class="rail">
+      <div class="rail-brand" title="Navi">
+        <span class="orb" id="headerOrb" aria-hidden="true"><i></i><i></i><i></i></span>
       </div>
-      <div class="auth-bar">
-        <span class="badge" id="brainBadge">Brain: Ollama</span>
-        <span class="badge" id="phoneBadge">Phone off</span>
-        <span class="badge ok" id="authBadge">No sign-in needed</span>
-        <button class="btn ghost" id="btnSwitchAccount" hidden>Switch</button>
-        <button class="btn ghost" id="btnSignOut" hidden>Sign out</button>
-        <button class="btn ghost small" id="btnSignIn">Optional Sign-in</button>
+      <nav class="rail-nav" aria-label="Primary">
+        <button class="nav-btn active" data-tab="live" title="Live Assistant">
+          <span class="nav-ico">●</span>
+          <span class="nav-lbl">Live</span>
+        </button>
+        <button class="nav-btn" data-tab="brain" title="AI Brain & Free Models">
+          <span class="nav-ico">✦</span>
+          <span class="nav-lbl">Brain</span>
+        </button>
+        <button class="nav-btn" data-tab="train" title="Train Custom Tasks">
+          <span class="nav-ico">⚡</span>
+          <span class="nav-lbl">Train</span>
+        </button>
+        <button class="nav-btn" data-tab="phone" title="Phone Companion & Mobile Data">
+          <span class="nav-ico">◉</span>
+          <span class="nav-lbl">Phone</span>
+        </button>
+        <button class="nav-btn" data-tab="log" title="Activity Log">
+          <span class="nav-ico">≡</span>
+          <span class="nav-lbl">Log</span>
+        </button>
+      </nav>
+      <div class="rail-foot">
+        <button class="nav-btn danger-ico" id="btnEmergencyKill" title="Emergency Stop (Ctrl+Shift+X)">■</button>
       </div>
-    </header>
+    </aside>
 
-    <main class="grid">
-      <section class="panel controls">
-        <div class="section-head">
-          <h2>Session</h2>
+    <!-- Main Content Area -->
+    <div class="workspace">
+      <header class="topbar">
+        <div class="title-block">
+          <h1>Navi</h1>
           <span class="state-pill" id="statePill">Idle</span>
         </div>
+        <div class="status-chips">
+          <span class="chip-pill" id="brainBadge">Brain: Ollama</span>
+          <span class="chip-pill" id="phoneBadge">Phone off</span>
+          <span class="chip-pill ok" id="authBadge">Free · No sign-in</span>
+          <button class="btn ghost xs" id="btnSwitchAccount" hidden>Switch</button>
+          <button class="btn ghost xs" id="btnSignOut" hidden>Sign out</button>
+          <button class="btn ghost xs" id="btnSignIn">Skydive Sign-in</button>
+        </div>
+      </header>
 
-        <label class="field">
-          <span>Assistant mode</span>
-          <select id="modeSelect">
-            <option value="local" selected>Local (No Sign-In Required)</option>
-            <option value="skydive">ChatGPT Skydive (Sign-In Optional)</option>
-          </select>
-        </label>
+      <!-- TAB: LIVE ASSISTANT STAGE -->
+      <section class="tab-view active" id="tab-live">
+        <div class="live-grid">
+          <div class="stage-col">
+            <div class="stage-card">
+              <div class="stage-head">
+                <div class="row-inline">
+                  <select id="sourceSelect" class="compact-select"></select>
+                  <button class="btn ghost xs" id="btnRefreshSources">Refresh</button>
+                </div>
+                <div class="row-inline">
+                  <span class="mode-badge" id="stageModeBadge">GUIDE MODE</span>
+                  <span class="meta-text" id="sourceMeta">—</span>
+                </div>
+              </div>
+              <div class="preview-stage">
+                <img id="sourcePreview" alt="Selected display preview" />
+                <div class="preview-actions">
+                  <button class="btn glass xs" id="btnClearDrawings" title="Clear overlay circles & highlights">Clear Ink</button>
+                </div>
+              </div>
+              <div class="stage-controls">
+                <div class="row-inline">
+                  <select id="modeSelect" class="compact-select">
+                    <option value="local" selected>Navi Free Engine (No Sign-In)</option>
+                    <option value="skydive">OpenAI Skydive (Sign-In Optional)</option>
+                  </select>
+                </div>
+                <div class="toggle-pills">
+                  <label class="tpill"><input type="checkbox" id="chkSpeak" checked /><span>Speak</span></label>
+                  <label class="tpill"><input type="checkbox" id="chkVisionLive" /><span>See Screen</span></label>
+                  <label class="tpill"><input type="checkbox" id="chkInk" checked /><span>Overlay</span></label>
+                  <label class="tpill"><input type="checkbox" id="chkMuted" /><span>Start Muted</span></label>
+                  <label class="tpill warn"><input type="checkbox" id="chkControl" /><span>Allow Control</span></label>
+                </div>
+              </div>
+            </div>
 
-        <label class="field">
-          <span>Display to share</span>
-          <div class="row">
-            <select id="sourceSelect"></select>
-            <button class="btn ghost" id="btnRefreshSources" title="Refresh displays">Refresh</button>
+            <div class="safety-bar" id="safetyNotice">
+              <strong>Guide Mode active:</strong> Navi sees, explains, and draws circles/highlights without clicking. Toggle <strong>Allow Control</strong> for hands-free actions. Emergency stop: <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>X</kbd>
+            </div>
+
+            <!-- Quick Skydive Prompt Chips -->
+            <div class="quick-chips">
+              <button class="qchip" data-cmd="What is on my screen?">What's on my screen?</button>
+              <button class="qchip" data-cmd="help">Commands</button>
+              <button class="qchip" data-cmd="work mode">Work mode</button>
+              <button class="qchip" data-cmd="play lofi beats">Play music</button>
+              <button class="qchip" data-cmd="scroll down">Scroll down</button>
+              <button class="qchip" data-cmd="clear annotations">Clear drawings</button>
+            </div>
+
+            <!-- Bottom Floating Command Composer -->
+            <div class="composer">
+              <button class="btn primary" id="btnStart">Start Navi</button>
+              <button class="btn stop" id="btnStop" hidden>Stop</button>
+              <button class="btn ghost" id="btnMute" disabled>Mic</button>
+              <input id="followUpInput" type="text" placeholder="Ask Navi anything or give a command… (Enter to send)" />
+              <button class="btn primary" id="btnSendFollowUp">Send</button>
+            </div>
+            <textarea id="taskInput" hidden></textarea>
           </div>
-        </label>
 
-        <div class="preview-wrap">
-          <img id="sourcePreview" alt="Selected display preview" />
-          <span class="preview-meta" id="sourceMeta">—</span>
-        </div>
-
-        <label class="field">
-          <span>Command / task prompt <em class="muted">(blank = Live Voice)</em></span>
-          <textarea id="taskInput" rows="2" placeholder="Leave blank for voice, or type a work command for Navi…"></textarea>
-        </label>
-
-        <div class="toggles">
-          <label class="toggle">
-            <input type="checkbox" id="chkSpeak" checked />
-            <span>Speak replies aloud <em>(offline Windows voice)</em></span>
-          </label>
-          <label class="toggle">
-            <input type="checkbox" id="chkInk" checked />
-            <span>Overlay ink &amp; labels</span>
-          </label>
-          <label class="toggle">
-            <input type="checkbox" id="chkMuted" />
-            <span>Start mic muted</span>
-          </label>
-          <label class="toggle danger">
-            <input type="checkbox" id="chkControl" />
-            <span>Allow desktop control <em>(read-only by default)</em></span>
-          </label>
-        </div>
-
-        <div class="notice" id="safetyNotice">
-          <strong>Read-only mode active:</strong> Incoming mouse and keyboard commands are logged without moving your cursor or typing. Press <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>X</kbd> anytime to emergency-stop.
-        </div>
-
-        <div class="actions">
-          <button class="btn primary wide" id="btnStart">Start Session</button>
-          <button class="btn ghost" id="btnMute" disabled>Mute Mic</button>
-          <button class="btn stop wide" id="btnStop" hidden>Stop Session</button>
+          <div class="stream-col">
+            <div class="glass-card stream-card">
+              <div class="card-head">
+                <h2>Live Stream</h2>
+                <button class="btn ghost xs" id="btnClearLogMini">Clear</button>
+              </div>
+              <div class="log-list" id="logListMini">
+                <div class="empty-state">
+                  <div class="empty-orb">✦</div>
+                  <p>Click <strong>Start Navi</strong> and speak or type naturally.</p>
+                  <span class="muted">Zero sign-in required · Powered by your local AI brain.</span>
+                </div>
+              </div>
+            </div>
+          </div>
         </div>
       </section>
 
-      <section class="panel right-col">
-        <div class="subpanel phone-panel">
-          <div class="section-head">
-            <h2>Phone Companion (Android &amp; iPhone)</h2>
-            <div class="row-tight">
-              <button class="btn ghost small" id="btnToggleTunnel" title="Create a secure HTTPS URL to control this laptop from mobile data anywhere">Mobile Data (HTTPS)</button>
-              <button class="btn ghost small" id="btnRotateHub" hidden>Rotate PIN</button>
-              <button class="btn primary small" id="btnToggleHub">Pair Phone</button>
+      <!-- TAB: AI BRAIN (FREE MODELS & VISION) -->
+      <section class="tab-view" id="tab-brain">
+        <div class="page-head">
+          <div>
+            <h2>Navi Brain — Free AI &amp; Vision Models</h2>
+            <p class="muted">Pick a free local or cloud model. Vision-capable models can see your screen and draw glowing circles, arrows, and highlights.</p>
+          </div>
+          <label class="tpill"><input type="checkbox" id="chkBrainEnabled" checked /><span>Brain Enabled</span></label>
+        </div>
+
+        <div class="preset-cards" id="brainPresetCards">
+          <button type="button" class="pcard active" data-provider="ollama">
+            <div class="pcard-top"><strong>Ollama (Local)</strong><span class="tag free">100% FREE</span></div>
+            <p>Runs offline on your PC. <code>qwen2.5:1.5b</code> installed. For vision: <code>ollama pull qwen3.5:4b</code> or <code>gemma4:e4b</code>.</p>
+          </button>
+          <button type="button" class="pcard" data-provider="gemini">
+            <div class="pcard-top"><strong>Gemini 2.5 Flash</strong><span class="tag vision">FREE + VISION</span></div>
+            <p>Google AI Studio free tier with sharp screenshot understanding, annotations, and fast JSON actions.</p>
+          </button>
+          <button type="button" class="pcard" data-provider="openrouter">
+            <div class="pcard-top"><strong>OpenRouter Free</strong><span class="tag free">NO CARD</span></div>
+            <p>Smart router <code>openrouter/free</code> picks available free models automatically (20 req/min).</p>
+          </button>
+          <button type="button" class="pcard" data-provider="groq">
+            <div class="pcard-top"><strong>Groq Llama 3.3 70B</strong><span class="tag fast">ULTRA FAST</span></div>
+            <p>Blazing fast free-tier text reasoning &amp; task planning (text-only).</p>
+          </button>
+        </div>
+
+        <div class="glass-card form-card">
+          <div class="form-grid">
+            <label class="field">
+              <span>Provider</span>
+              <select id="brainProvider">
+                <option value="ollama">Ollama (Local / 100% Free)</option>
+                <option value="gemini">Google Gemini 2.5 Flash (Free + Vision)</option>
+                <option value="openrouter">OpenRouter Free Router (No card)</option>
+                <option value="groq">Groq Llama 3.3 70B (Fast free tier)</option>
+                <option value="openai">OpenAI GPT-4o Mini</option>
+                <option value="custom">Custom OpenAI-Compatible</option>
+              </select>
+            </label>
+            <label class="field">
+              <span>Model</span>
+              <input id="brainModel" type="text" placeholder="auto, gemini-2.5-flash, openrouter/free…" />
+            </label>
+            <label class="field">
+              <span>Base URL</span>
+              <input id="brainBaseUrl" type="url" placeholder="http://127.0.0.1:11434" />
+            </label>
+            <label class="field">
+              <span>API Key <em class="muted">(encrypted with Windows DPAPI)</em></span>
+              <input id="brainApiKey" type="password" placeholder="Not needed for local Ollama" autocomplete="off" />
+            </label>
+          </div>
+          <div class="form-footer">
+            <label class="tpill"><input type="checkbox" id="chkBrainVision" /><span>Enable Vision (See My Screen)</span></label>
+            <div class="row-inline">
+              <span class="muted" id="brainStatus"></span>
+              <button class="btn ghost" id="btnClearMemory">Clear Memory</button>
+              <button class="btn ghost" id="btnTestBrain">Test Brain</button>
+              <button class="btn primary" id="btnSaveBrain">Save Brain</button>
             </div>
           </div>
+        </div>
+      </section>
+
+      <!-- TAB: TRAIN NAVI -->
+      <section class="tab-view" id="tab-train">
+        <div class="page-head">
+          <div>
+            <h2>Train Navi — Custom Multi-Step Tasks</h2>
+            <p class="muted">Teach Navi a voice phrase and it automatically adds it to offline Speech Recognition and syncs it to your paired phone.</p>
+          </div>
+          <span class="muted" id="skillCount">0 tasks</span>
+        </div>
+
+        <div class="glass-card form-card">
+          <div class="skill-form">
+            <input id="skillTrigger" type="text" placeholder='Voice phrase (e.g. "morning work", "study mode")' />
+            <textarea id="skillSteps" rows="3" placeholder="One step per line, e.g.&#10;open vscode&#10;open github&#10;timer 25m"></textarea>
+            <button class="btn primary" id="btnSaveSkill">Teach Navi</button>
+          </div>
+        </div>
+
+        <div class="skill-list" id="skillList"></div>
+      </section>
+
+      <!-- TAB: PHONE COMPANION -->
+      <section class="tab-view" id="tab-phone">
+        <div class="page-head">
+          <div>
+            <h2>Phone Companion &amp; Remote Access</h2>
+            <p class="muted">Scan directly inside the Navi Android app or browser. Use <strong>Mobile Data (HTTPS)</strong> to operate this laptop from outside the office.</p>
+          </div>
+          <div class="row-inline">
+            <button class="btn ghost" id="btnToggleTunnel">Mobile Data (HTTPS)</button>
+            <button class="btn ghost" id="btnRotateHub" hidden>Rotate PIN</button>
+            <button class="btn primary" id="btnToggleHub">Pair Phone</button>
+          </div>
+        </div>
+
+        <div class="glass-card phone-card">
           <div id="hubIdle" class="hub-idle">
-            Start the local LAN hub to command Navi right from your phone's browser or home screen (QR code + 6-digit PIN, no app install required).
+            Click <strong>Pair Phone</strong> for local Wi-Fi pairing, or click <strong>Mobile Data (HTTPS)</strong> to generate a secure public URL that works on 4G/5G anywhere.
           </div>
           <div id="hubActive" class="hub-active" hidden>
-            <img id="hubQr" alt="Scan with phone to pair Navi" />
+            <div class="qr-frame">
+              <img id="hubQr" alt="Scan with phone to pair Navi" />
+            </div>
             <div class="hub-info">
               <div class="copy-row">
                 <span class="hub-url" id="hubUrl">—</span>
-                <button class="btn ghost small" id="btnCopyUrl">Copy URL</button>
+                <button class="btn ghost xs" id="btnCopyUrl">Copy URL</button>
               </div>
               <div class="hub-pin-row">
                 <span class="muted">PIN:</span>
                 <strong id="hubPin" class="hub-pin">------</strong>
-                <button class="btn ghost small" id="btnCopyPin">Copy PIN</button>
-                <button class="btn ghost small" id="btnCopyTunnel" title="Copy HTTPS tunnel command for Vercel/remote phone access">Copy Tunnel</button>
+                <button class="btn ghost xs" id="btnCopyPin">Copy PIN</button>
+                <button class="btn ghost xs" id="btnCopyTunnel">Copy Tunnel Cmd</button>
               </div>
-              <div class="muted" id="hubPhones">0 phones connected</div>
+              <div class="muted" id="hubPhones">0 phone(s) connected</div>
               <div class="device-list" id="hubDevices"></div>
-              <p class="hub-tip">Use <strong>http://</strong> on same Wi-Fi, or run the copied <code>cloudflared</code> command and paste the <strong>https://</strong> URL into your Vercel mobile app.</p>
+              <p class="hub-tip">Keep your laptop plugged in and awake for outside-office access. Keep <strong>Allow Control</strong> off until needed, and click <strong>Stop HTTPS Tunnel</strong> when you're back.</p>
             </div>
           </div>
         </div>
+      </section>
 
-        <div class="subpanel skills-panel">
-          <div class="section-head">
-            <h2>Navi Brain (AI)</h2>
-            <label class="toggle small-toggle">
-              <input type="checkbox" id="chkBrainEnabled" checked />
-              <span>Enabled</span>
-            </label>
-          </div>
-          <div class="brain-grid">
-            <select id="brainProvider">
-              <option value="ollama">Ollama (Local / Free)</option>
-              <option value="gemini">Google Gemini (Free key)</option>
-              <option value="groq">Groq (Fast / Free key)</option>
-              <option value="openrouter">OpenRouter</option>
-              <option value="openai">OpenAI</option>
-              <option value="custom">Custom OpenAI-Compatible</option>
-            </select>
-            <input id="brainModel" type="text" placeholder="Model (e.g. auto, gemini-2.0-flash)" />
-            <input id="brainBaseUrl" type="url" placeholder="Base URL" />
-            <input id="brainApiKey" type="password" placeholder="API Key (stored encrypted, not needed for Ollama)" autocomplete="off" />
-          </div>
-          <div class="row-tight">
-            <button class="btn primary small" id="btnSaveBrain">Save Brain</button>
-            <button class="btn ghost small" id="btnTestBrain">Test Brain</button>
-            <button class="btn ghost small" id="btnClearMemory">Clear Memory</button>
-            <span class="muted" id="brainStatus"></span>
-          </div>
+      <!-- TAB: FULL ACTIVITY LOG -->
+      <section class="tab-view" id="tab-log">
+        <div class="page-head">
+          <h2>Activity &amp; Command Log</h2>
+          <button class="btn ghost" id="btnClearLog">Clear Log</button>
         </div>
-
-        <div class="subpanel skills-panel">
-          <div class="section-head">
-            <h2>Train Navi (Custom Tasks)</h2>
-            <span class="muted" id="skillCount">0 tasks</span>
-          </div>
-          <div class="skill-form">
-            <input id="skillTrigger" type="text" placeholder='Voice phrase (e.g. "morning work")' />
-            <textarea id="skillSteps" rows="2" placeholder="One step per line (e.g. open vscode&#10;open github&#10;timer 25m)"></textarea>
-            <button class="btn primary small" id="btnSaveSkill">Teach Navi</button>
-          </div>
-          <div class="skill-list" id="skillList"></div>
-        </div>
-
-        <div class="subpanel feed">
-          <div class="section-head">
-            <h2>Activity &amp; Command Log</h2>
-            <button class="btn ghost small" id="btnClearLog">Clear</button>
-          </div>
+        <div class="glass-card full-log-card">
           <div class="log-list" id="logList">
-            <div class="log-empty">Command Navi from this desktop or pair your phone above.</div>
-          </div>
-          <div class="followup-row">
-            <input id="followUpInput" type="text" placeholder="Send a quick work command to Navi…" />
-            <button class="btn primary small" id="btnSendFollowUp">Send</button>
+            <div class="log-empty">Command Navi from this desktop or pair your phone.</div>
           </div>
         </div>
       </section>
-    </main>
+    </div>
 
     <audio id="remoteAudio" autoplay></audio>
   </div>

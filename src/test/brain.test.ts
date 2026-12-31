@@ -4,8 +4,51 @@ import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
-import { NaviBrain, parseBrainResponse } from '../main/brain';
+import { NaviBrain, parseBrainResponse, PROVIDER_PRESETS } from '../main/brain';
 import { LocalAssistant } from '../main/localAssistant';
+import type { OverlayAnnotation } from '../main/types';
+
+test('PROVIDER_PRESETS exposes free 2026 vision models', () => {
+  assert.equal(PROVIDER_PRESETS.gemini.defaultModel, 'gemini-2.5-flash');
+  assert.equal(PROVIDER_PRESETS.gemini.supportsVision, true);
+  assert.equal(PROVIDER_PRESETS.openrouter.defaultModel, 'openrouter/free');
+  assert.equal(PROVIDER_PRESETS.ollama.needsKey, false);
+});
+
+test('LocalAssistant emits Skydive normalized screen annotations (circle, highlight, arrow, clear)', async () => {
+  const annotations: OverlayAnnotation[] = [];
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'navi-annot-'));
+  const assistant = new LocalAssistant({
+    notesPath: path.join(tmpDir, 'notes.json'),
+    openExternal: async () => {},
+    refreshPreview: async () => {},
+    dispatchDesktop: async () => true,
+    onLabel: () => {},
+    onAnnotate: (a) => annotations.push(a),
+    onLog: () => {},
+    getStatusSummary: () => 'ok',
+  });
+  try {
+    assert.equal((await assistant.run('circle 500,300,45 Click here', 'desktop')).ok, true);
+    assert.deepEqual(annotations[0], {
+      kind: 'circle',
+      x: 500,
+      y: 300,
+      r: 45,
+      label: 'Click here',
+      normalized: true,
+    });
+    assert.equal((await assistant.run('highlight 100,100,250,80 Settings', 'desktop')).ok, true);
+    assert.equal(annotations[1].kind, 'highlight');
+    assert.equal((await assistant.run('arrow 200,200,450,350 Look', 'desktop')).ok, true);
+    assert.equal(annotations[2].kind, 'arrow');
+    assert.equal((await assistant.run('clear annotations', 'desktop')).ok, true);
+    assert.deepEqual(annotations[3], { kind: 'clear' });
+  } finally {
+    assistant.dispose();
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
 
 test('parseBrainResponse handles raw JSON, fenced JSON, and plain text fallback', () => {
   assert.deepEqual(
@@ -73,9 +116,11 @@ test('NaviBrain connects to OpenAI-compatible server, encrypts key, remembers co
       provider: 'custom',
       baseUrl: `http://127.0.0.1:${port}/v1`,
       model: 'mock-brain-1',
+      visionEnabled: true,
       apiKey: 'secret-test-key',
     });
     assert.equal(saved.hasApiKey, true);
+    assert.equal(saved.visionEnabled, true);
     // Secret is encrypted on disk, never plaintext JSON
     assert.equal(fs.readFileSync(path.join(tmpDir, 'navi-brain.json'), 'utf8').includes('secret-test-key'), false);
 

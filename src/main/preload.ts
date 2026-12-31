@@ -11,6 +11,7 @@ import type {
   InkPayload,
   LogEntry,
   NaviSkillInfo,
+  OverlayAnnotation,
   OverlayState,
   PhoneHubStatus,
   SessionState,
@@ -87,6 +88,7 @@ const naviApi = {
   overlayStop: (): void => ipcRenderer.send('overlay:stop'),
   overlayToggleMute: (): void => ipcRenderer.send('overlay:toggleMute'),
   overlayShowMain: (): void => ipcRenderer.send('overlay:showMain'),
+  clearAnnotations: (): void => ipcRenderer.send('overlay:clearAnnotations'),
 
   // Events
   onLog: (cb: (entry: LogEntry) => void) => subscribe<LogEntry>('event:log', cb),
@@ -106,6 +108,7 @@ const naviApi = {
   onOverlayState: (cb: (state: OverlayState) => void) => subscribe<OverlayState>('overlay:state', cb),
   onOverlayInk: (cb: (payload: { ink: InkPayload; frameWidth: number; frameHeight: number }) => void) =>
     subscribe('overlay:ink', cb),
+  onOverlayAnnotation: (cb: (annotation: OverlayAnnotation) => void) => subscribe<OverlayAnnotation>('overlay:annotation', cb),
   onOverlayCursor: (cb: (payload: CursorPayload) => void) => subscribe<CursorPayload>('overlay:cursor', cb),
   onOverlayToggleMute: (cb: () => void) => subscribe<void>('event:toggleMute', cb),
 };

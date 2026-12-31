@@ -312,6 +312,12 @@ export class WindowsVoiceEngine {
     }
   }
 
+  stopSpeaking(): void {
+    if (this.proc) {
+      this.send({ op: 'quiet' });
+    }
+  }
+
   async speak(text: string): Promise<void> {
     if (!this.speakEnabled) return;
     const clean = text.replace(/\s+/g, ' ').trim().slice(0, 260);

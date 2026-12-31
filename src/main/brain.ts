@@ -8,6 +8,7 @@ export interface BrainConfig {
   provider: BrainProvider;
   baseUrl: string;
   model: string;
+  visionEnabled: boolean;
   hasApiKey: boolean;
 }
 
@@ -16,6 +17,7 @@ export interface BrainSaveRequest {
   provider: BrainProvider;
   baseUrl: string;
   model: string;
+  visionEnabled?: boolean;
   apiKey?: string;
   clearApiKey?: boolean;
 }
@@ -32,79 +34,98 @@ export interface BrainSecretStore {
   isAvailable: () => boolean;
 }
 
+export interface BrainThinkOptions {
+  skillTriggers?: string[];
+  imageDataUrl?: string | null;
+  guideOnly?: boolean;
+}
+
 interface ChatTurn {
   role: 'user' | 'assistant';
   content: string;
 }
 
-export const PROVIDER_PRESETS: Record<BrainProvider, { label: string; baseUrl: string; defaultModel: string; needsKey: boolean }> = {
+export const PROVIDER_PRESETS: Record<
+  BrainProvider,
+  { label: string; baseUrl: string; defaultModel: string; needsKey: boolean; supportsVision: boolean }
+> = {
   ollama: {
-    label: 'Ollama (Local / Free)',
+    label: 'Ollama (Local / 100% Free)',
     baseUrl: 'http://127.0.0.1:11434',
     defaultModel: 'auto',
     needsKey: false,
+    supportsVision: true,
   },
   gemini: {
-    label: 'Google Gemini',
+    label: 'Google Gemini 2.5 Flash (Free tier + Vision)',
     baseUrl: 'https://generativelanguage.googleapis.com/v1beta/openai',
-    defaultModel: 'gemini-2.0-flash',
+    defaultModel: 'gemini-2.5-flash',
     needsKey: true,
+    supportsVision: true,
+  },
+  openrouter: {
+    label: 'OpenRouter Free Router (No card)',
+    baseUrl: 'https://openrouter.ai/api/v1',
+    defaultModel: 'openrouter/free',
+    needsKey: true,
+    supportsVision: true,
   },
   groq: {
-    label: 'Groq (Fast / Free tier)',
+    label: 'Groq Llama 3.3 70B (Fast free tier)',
     baseUrl: 'https://api.groq.com/openai/v1',
     defaultModel: 'llama-3.3-70b-versatile',
     needsKey: true,
-  },
-  openrouter: {
-    label: 'OpenRouter',
-    baseUrl: 'https://openrouter.ai/api/v1',
-    defaultModel: 'meta-llama/llama-3.3-70b-instruct:free',
-    needsKey: true,
+    supportsVision: false,
   },
   openai: {
-    label: 'OpenAI',
+    label: 'OpenAI GPT-4o Mini',
     baseUrl: 'https://api.openai.com/v1',
     defaultModel: 'gpt-4o-mini',
     needsKey: true,
+    supportsVision: true,
   },
   custom: {
     label: 'Custom OpenAI-Compatible',
     baseUrl: 'http://127.0.0.1:1234/v1',
     defaultModel: 'local-model',
     needsKey: false,
+    supportsVision: true,
   },
 };
 
-const SYSTEM_PROMPT = `You are Navi, a concise, helpful desktop and phone work assistant.
-Respond ONLY with a JSON object matching this schema:
-{"reply": "<1-3 short natural sentences>", "actions": ["<optional Navi command>", ...]}
+const SYSTEM_PROMPT = `You are Navi, a modern real-time desktop and phone assistant inspired by OpenAI Skydive.
+You can see the user's screen (when attached), draw live glowing annotations on it, speak concise answers, and run safe desktop actions.
+Respond ONLY with a JSON object matching this exact schema:
+{"reply": "<1-3 short natural spoken sentences>", "actions": ["<optional command>", ...]}
 
-Only include items in "actions" when the user wants you to DO something on the PC.
-Allowed action syntax (use exact strings):
-- open <youtube|github|gmail|chatgpt|google|calendar|drive|docs|whatsapp|notepad|calc|explorer|settings|code|chrome|edge|terminal|downloads|desktop|documents|navi folder|https://...>
-- play <song or video name>
-- search <google query>
-- note <short text>
-- timer <N>m  or  timer <N>s
-- scroll down  |  scroll up  |  pause  |  resume  |  next song  |  previous song
-- volume up  |  volume down  |  mute audio  |  fullscreen
-- new tab  |  close tab  |  next tab  |  refresh page  |  go back  |  find <text>
-- copy  |  paste  |  cut  |  undo  |  redo  |  save  |  enter  |  switch window  |  show desktop
-- write <text>
-- screenshot
+Allowed action commands (use exact syntax):
+- Visual screen annotations (coordinates 0-1000 normalized to screen width/height!):
+  - circle <x>,<y>,<r> <optional label>
+  - highlight <x>,<y>,<w>,<h> <optional label>
+  - arrow <x1>,<y1>,<x2>,<y2> <optional label>
+  - clear annotations
+- Desktop/web actions:
+  - open <youtube|github|gmail|chatgpt|google|calendar|drive|docs|whatsapp|notepad|calc|explorer|settings|code|chrome|edge|terminal|downloads|desktop|documents|navi folder|https://...>
+  - play <song or video name>
+  - search <google query>
+  - note <short text>
+  - timer <N>m  or  timer <N>s
+  - scroll down | scroll up | pause | resume | next song | previous song | volume up | volume down | mute audio | fullscreen
+  - new tab | close tab | next tab | refresh page | go back | find <text>
+  - copy | paste | cut | undo | redo | save | enter | switch window | show desktop | minimize | maximize | close window
+  - write <text>
+  - screenshot
 
-If the user is just chatting or asking a question, set "actions": [] and answer helpfully in "reply".`;
+If the user asks a question or wants guidance, answer concisely in "reply" and optionally add circle/highlight/arrow annotations when a screen image is provided.
+If the user just chats, return "actions": [].`;
 
 export function parseBrainResponse(raw: string): { reply: string; actions: string[] } {
   const trimmed = raw.trim();
   if (!trimmed) return { reply: '', actions: [] };
 
-  // Strip optional markdown code fences ```json ... ```
   const fenced = /^```(?:json)?\s*([\s\S]*?)\s*```$/i.exec(trimmed);
   const candidate = fenced ? fenced[1].trim() : trimmed;
 
-  // Attempt direct JSON parse, or extract first {...} block
   const jsonStart = candidate.indexOf('{');
   const jsonEnd = candidate.lastIndexOf('}');
   if (jsonStart >= 0 && jsonEnd > jsonStart) {
@@ -131,8 +152,23 @@ export function parseBrainResponse(raw: string): { reply: string; actions: strin
   return { reply: candidate.slice(0, 600), actions: [] };
 }
 
+type OutMessage =
+  | { role: 'system' | 'assistant'; content: string }
+  | {
+      role: 'user';
+      content:
+        | string
+        | Array<{ type: 'text'; text: string } | { type: 'image_url'; image_url: { url: string } }>;
+    };
+
 export class NaviBrain {
-  private config: { enabled: boolean; provider: BrainProvider; baseUrl: string; model: string };
+  private config: {
+    enabled: boolean;
+    provider: BrainProvider;
+    baseUrl: string;
+    model: string;
+    visionEnabled: boolean;
+  };
   private readonly configPath: string;
   private readonly secretPath: string;
   private history: ChatTurn[] = [];
@@ -149,6 +185,7 @@ export class NaviBrain {
       provider: 'ollama',
       baseUrl: PROVIDER_PRESETS.ollama.baseUrl,
       model: PROVIDER_PRESETS.ollama.defaultModel,
+      visionEnabled: false,
     };
     this.load();
   }
@@ -170,6 +207,7 @@ export class NaviBrain {
             typeof parsed.model === 'string' && parsed.model.trim()
               ? parsed.model.trim()
               : PROVIDER_PRESETS[provider].defaultModel,
+          visionEnabled: typeof parsed.visionEnabled === 'boolean' ? parsed.visionEnabled : false,
         };
       }
     } catch {
@@ -215,12 +253,15 @@ export class NaviBrain {
       throw new Error('Base URL must start with http:// or https://');
     }
     const model = req.model?.trim() || preset.defaultModel;
+    const visionEnabled =
+      typeof req.visionEnabled === 'boolean' ? req.visionEnabled : this.config.visionEnabled;
 
     this.config = {
       enabled: Boolean(req.enabled),
       provider,
       baseUrl,
       model,
+      visionEnabled,
     };
 
     if (req.clearApiKey) {
@@ -247,7 +288,7 @@ export class NaviBrain {
           ok: false,
           message:
             this.config.provider === 'ollama'
-              ? `Could not reach Ollama at ${this.config.baseUrl}. Install Ollama and run "ollama pull llama3.2" or pick a cloud provider (Gemini/Groq/OpenAI).`
+              ? `Could not reach Ollama at ${this.config.baseUrl}. Install Ollama and pull a model (e.g. qwen2.5:1.5b or vision model qwen3.5:4b).`
               : 'Brain returned an empty response. Check Base URL, model, and API key.',
         };
       }
@@ -265,29 +306,52 @@ export class NaviBrain {
     }
   }
 
-  async think(userMessage: string, skillTriggers: string[] = []): Promise<BrainResult | null> {
+  async think(
+    userMessage: string,
+    optionsOrTriggers: string[] | BrainThinkOptions = [],
+  ): Promise<BrainResult | null> {
     if (!this.config.enabled) return null;
 
-    const systemWithSkills = skillTriggers.length
-      ? `${SYSTEM_PROMPT}\n- User-trained custom tasks you can also emit: ${skillTriggers.join(' | ')}`
-      : SYSTEM_PROMPT;
+    const opts: BrainThinkOptions = Array.isArray(optionsOrTriggers)
+      ? { skillTriggers: optionsOrTriggers }
+      : optionsOrTriggers;
 
-    const messages: Array<{ role: 'system' | 'user' | 'assistant'; content: string }> = [
-      { role: 'system', content: systemWithSkills },
+    const parts = [SYSTEM_PROMPT];
+    if (opts.skillTriggers?.length) {
+      parts.push(`- User-trained custom tasks you can also emit: ${opts.skillTriggers.join(' | ')}`);
+    }
+    if (opts.guideOnly) {
+      parts.push(
+        '- GUIDE MODE ACTIVE: Do NOT emit clicking/typing/window-closing actions. Use circle/highlight/arrow annotations and concise spoken guidance only.',
+      );
+    }
+
+    const useImage = Boolean(opts.imageDataUrl && this.config.visionEnabled);
+
+    const baseMessages: OutMessage[] = [
+      { role: 'system', content: parts.join('\n') },
       ...this.history.slice(-8),
-      { role: 'user', content: userMessage },
     ];
 
     let raw = '';
     let modelUsed = this.config.model;
 
     if (this.config.provider === 'ollama') {
-      const result = await this.callOllama(messages);
+      const result = await this.callOllama(baseMessages, userMessage, useImage ? opts.imageDataUrl! : null);
       if (!result) return null;
       raw = result.text;
       modelUsed = result.model;
     } else {
-      const result = await this.callOpenAiCompatible(messages);
+      const userContent = useImage
+        ? [
+            { type: 'text' as const, text: userMessage },
+            { type: 'image_url' as const, image_url: { url: opts.imageDataUrl! } },
+          ]
+        : userMessage;
+      const result = await this.callOpenAiCompatible([
+        ...baseMessages,
+        { role: 'user', content: userContent },
+      ]);
       if (!result) return null;
       raw = result.text;
       modelUsed = result.model;
@@ -306,7 +370,9 @@ export class NaviBrain {
   }
 
   private async callOllama(
-    messages: Array<{ role: 'system' | 'user' | 'assistant'; content: string }>,
+    baseMessages: OutMessage[],
+    userMessage: string,
+    imageDataUrl: string | null,
   ): Promise<{ text: string; model: string } | null> {
     let model = this.config.model;
     if (!model || model === 'auto') {
@@ -323,18 +389,27 @@ export class NaviBrain {
       if (!model) return null;
     }
 
+    const ollamaUser: { role: 'user'; content: string; images?: string[] } = {
+      role: 'user',
+      content: userMessage,
+    };
+    if (imageDataUrl) {
+      const comma = imageDataUrl.indexOf(',');
+      ollamaUser.images = [comma >= 0 ? imageDataUrl.slice(comma + 1) : imageDataUrl];
+    }
+
     const res = await fetch(`${this.config.baseUrl}/api/chat`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         model,
-        messages,
+        messages: [...baseMessages, ollamaUser],
         stream: false,
         format: 'json',
         keep_alive: '15m',
         options: {
           num_gpu: 0,
-          num_predict: 160,
+          num_predict: 180,
           temperature: 0.3,
         },
       }),
@@ -348,12 +423,10 @@ export class NaviBrain {
     return text ? { text, model } : null;
   }
 
-  private async callOpenAiCompatible(
-    messages: Array<{ role: 'system' | 'user' | 'assistant'; content: string }>,
-  ): Promise<{ text: string; model: string } | null> {
+  private async callOpenAiCompatible(messages: OutMessage[]): Promise<{ text: string; model: string } | null> {
     const preset = PROVIDER_PRESETS[this.config.provider];
     if (preset.needsKey && !this.memoryApiKey) {
-      throw new Error(`API key required for ${preset.label}. Open Navi Brain settings and paste your key.`);
+      throw new Error(`API key required for ${preset.label}. Open Brain settings and paste your key.`);
     }
 
     const headers: Record<string, string> = {
@@ -371,16 +444,16 @@ export class NaviBrain {
         model: this.config.model,
         messages,
         temperature: 0.3,
-        max_tokens: 350,
+        max_tokens: 400,
       }),
-      signal: AbortSignal.timeout(30_000),
+      signal: AbortSignal.timeout(35_000),
     });
 
     if (!res.ok) {
       let detail = '';
       try {
         const body = (await res.json()) as { error?: { message?: string } };
-        detail = body.error?.message ? `: ${body.error.message.slice(0, 120)}` : '';
+        detail = body.error?.message ? `: ${body.error.message.slice(0, 140)}` : '';
       } catch {
         // ignore parse error
       }

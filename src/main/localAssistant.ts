@@ -4,7 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { NaviBrain } from './brain';
 import { SkillStore } from './skillStore';
-import type { LogLevel } from './types';
+import type { LogLevel, OverlayAnnotation } from './types';
 
 export interface LocalAssistantDeps {
   notesPath: string;
@@ -13,15 +13,20 @@ export interface LocalAssistantDeps {
   userHome?: string;
   ollamaUrl?: string;
   resolveYouTubeVideo?: (query: string) => Promise<string | null>;
+  captureScreen?: () => Promise<string | null>;
   openExternal: (url: string) => Promise<void>;
   openPath?: (targetPath: string) => Promise<string>;
   refreshPreview: () => Promise<void>;
   dispatchDesktop: (method: string, params: Record<string, unknown>) => Promise<boolean>;
   onLabel: (text: string) => void;
+  onAnnotate?: (annotation: OverlayAnnotation) => void;
   onReply?: (text: string) => void;
+  onInterrupt?: () => void;
+  onThinking?: (thinking: boolean, label?: string) => void;
   onSkillsChanged?: () => void;
   onLog: (level: LogLevel, title: string, detail?: string) => void;
   getStatusSummary: () => string;
+  isGuideOnly?: () => boolean;
 }
 
 export interface LocalCommandResult {
@@ -278,6 +283,66 @@ export class LocalAssistant {
 
     const lower = text.toLowerCase();
     const tag = source === 'phone' ? '[Phone]' : '[Desktop]';
+
+    // Interrupt previous speech immediately on any new top-level command (Skydive barge-in!)
+    if (depth === 0) {
+      this.deps.onInterrupt?.();
+    }
+
+    // Skydive-style screen annotations (always safe, display-only!)
+    if (lower === 'clear annotations' || lower === 'clear screen' || lower === 'clear ink' || lower === 'clear drawings') {
+      this.deps.onAnnotate?.({ kind: 'clear' });
+      this.deps.onLog('info', `${tag} Cleared screen annotations`);
+      this.deps.onLabel('Annotations cleared');
+      return { ok: true, message: 'Annotations cleared' };
+    }
+
+    const circleMatch = /^circle\s+(\d+)\s*,\s*(\d+)\s*,\s*(\d+)(?:\s+(.+))?$/i.exec(text);
+    if (circleMatch) {
+      const label = circleMatch[4]?.trim();
+      this.deps.onAnnotate?.({
+        kind: 'circle',
+        x: Number(circleMatch[1]),
+        y: Number(circleMatch[2]),
+        r: Math.max(18, Number(circleMatch[3])),
+        label,
+        normalized: true,
+      });
+      this.deps.onLog('info', `${tag} Highlighted circle`, label ?? `${circleMatch[1]},${circleMatch[2]}`);
+      return { ok: true, message: label ? `Circled ${label}` : 'Drew circle on screen' };
+    }
+
+    const highlightMatch = /^highlight\s+(\d+)\s*,\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)(?:\s+(.+))?$/i.exec(text);
+    if (highlightMatch) {
+      const label = highlightMatch[5]?.trim();
+      this.deps.onAnnotate?.({
+        kind: 'highlight',
+        x: Number(highlightMatch[1]),
+        y: Number(highlightMatch[2]),
+        w: Math.max(20, Number(highlightMatch[3])),
+        h: Math.max(20, Number(highlightMatch[4])),
+        label,
+        normalized: true,
+      });
+      this.deps.onLog('info', `${tag} Highlighted area`, label);
+      return { ok: true, message: label ? `Highlighted ${label}` : 'Highlighted screen region' };
+    }
+
+    const arrowMatch = /^arrow\s+(\d+)\s*,\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)(?:\s+(.+))?$/i.exec(text);
+    if (arrowMatch) {
+      const label = arrowMatch[5]?.trim();
+      this.deps.onAnnotate?.({
+        kind: 'arrow',
+        x1: Number(arrowMatch[1]),
+        y1: Number(arrowMatch[2]),
+        x2: Number(arrowMatch[3]),
+        y2: Number(arrowMatch[4]),
+        label,
+        normalized: true,
+      });
+      this.deps.onLog('info', `${tag} Drew arrow`, label);
+      return { ok: true, message: label ? `Pointed to ${label}` : 'Drew arrow on screen' };
+    }
 
     // Teach / list / forget custom multi-step tasks
     if (this.deps.skillStore) {
@@ -580,10 +645,24 @@ export class LocalAssistant {
       return { ok, message: ok ? 'Scrolled' : 'Scroll failed' };
     }
 
-    // Navi Brain (supports Ollama local, Gemini, Groq, OpenRouter, OpenAI, or Custom)
+    // Navi Brain (supports Vision + Ollama local, Gemini 2.5 Flash free, OpenRouter free, Groq, OpenAI, Custom)
     if (this.deps.brain && depth === 0) {
       try {
-        const brainRes = await this.deps.brain.think(text, this.deps.skillStore?.triggers() ?? []);
+        const cfg = this.deps.brain.getConfig();
+        const guideOnly = this.deps.isGuideOnly?.() ?? false;
+        let imageDataUrl: string | null = null;
+        if (cfg.visionEnabled && this.deps.captureScreen) {
+          this.deps.onThinking?.(true, 'Seeing screen…');
+          imageDataUrl = await this.deps.captureScreen();
+        }
+        this.deps.onThinking?.(true, 'Thinking…');
+        const brainRes = await this.deps.brain.think(text, {
+          skillTriggers: this.deps.skillStore?.triggers() ?? [],
+          imageDataUrl,
+          guideOnly,
+        });
+        this.deps.onThinking?.(false);
+
         if (brainRes) {
           if (brainRes.reply) {
             this.respond(`Navi Brain (${brainRes.modelUsed})`, brainRes.reply, 'info', true);
@@ -591,7 +670,7 @@ export class LocalAssistant {
           for (const action of brainRes.actions) {
             this.deps.onLog('info', 'Brain action', action);
             await this.run(action, source, depth + 1);
-            await new Promise((r) => setTimeout(r, 250));
+            await new Promise((r) => setTimeout(r, 240));
           }
           return {
             ok: true,
@@ -599,6 +678,7 @@ export class LocalAssistant {
           };
         }
       } catch (err) {
+        this.deps.onThinking?.(false);
         const msg = err instanceof Error ? err.message : String(err);
         return this.respond('Navi Brain error', msg, 'warn', false);
       }

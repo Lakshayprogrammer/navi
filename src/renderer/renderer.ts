@@ -11,13 +11,17 @@ import type {
   TunnelStatusInfo,
 } from './env.js';
 
-const BRAIN_PRESETS: Record<BrainProvider, { baseUrl: string; model: string }> = {
-  ollama: { baseUrl: 'http://127.0.0.1:11434', model: 'auto' },
-  gemini: { baseUrl: 'https://generativelanguage.googleapis.com/v1beta/openai', model: 'gemini-2.0-flash' },
-  groq: { baseUrl: 'https://api.groq.com/openai/v1', model: 'llama-3.3-70b-versatile' },
-  openrouter: { baseUrl: 'https://openrouter.ai/api/v1', model: 'meta-llama/llama-3.3-70b-instruct:free' },
-  openai: { baseUrl: 'https://api.openai.com/v1', model: 'gpt-4o-mini' },
-  custom: { baseUrl: 'http://127.0.0.1:1234/v1', model: 'local-model' },
+const BRAIN_PRESETS: Record<BrainProvider, { baseUrl: string; model: string; vision: boolean }> = {
+  ollama: { baseUrl: 'http://127.0.0.1:11434', model: 'auto', vision: false },
+  gemini: {
+    baseUrl: 'https://generativelanguage.googleapis.com/v1beta/openai',
+    model: 'gemini-2.5-flash',
+    vision: true,
+  },
+  openrouter: { baseUrl: 'https://openrouter.ai/api/v1', model: 'openrouter/free', vision: true },
+  groq: { baseUrl: 'https://api.groq.com/openai/v1', model: 'llama-3.3-70b-versatile', vision: false },
+  openai: { baseUrl: 'https://api.openai.com/v1', model: 'gpt-4o-mini', vision: true },
+  custom: { baseUrl: 'http://127.0.0.1:1234/v1', model: 'local-model', vision: true },
 };
 
 interface EncodedVideoChunkLike {
@@ -42,14 +46,18 @@ const authBadge = $('authBadge');
 const btnSignIn = $<HTMLButtonElement>('btnSignIn');
 const btnSwitchAccount = $<HTMLButtonElement>('btnSwitchAccount');
 const btnSignOut = $<HTMLButtonElement>('btnSignOut');
+const btnEmergencyKill = $<HTMLButtonElement>('btnEmergencyKill');
 const statePill = $('statePill');
+const stageModeBadge = $('stageModeBadge');
 const modeSelect = $<HTMLSelectElement>('modeSelect');
 const sourceSelect = $<HTMLSelectElement>('sourceSelect');
 const btnRefreshSources = $<HTMLButtonElement>('btnRefreshSources');
+const btnClearDrawings = $<HTMLButtonElement>('btnClearDrawings');
 const sourcePreview = $<HTMLImageElement>('sourcePreview');
 const sourceMeta = $('sourceMeta');
 const taskInput = $<HTMLTextAreaElement>('taskInput');
 const chkSpeak = $<HTMLInputElement>('chkSpeak');
+const chkVisionLive = $<HTMLInputElement>('chkVisionLive');
 const chkInk = $<HTMLInputElement>('chkInk');
 const chkMuted = $<HTMLInputElement>('chkMuted');
 const chkControl = $<HTMLInputElement>('chkControl');
@@ -58,6 +66,7 @@ const btnStart = $<HTMLButtonElement>('btnStart');
 const btnMute = $<HTMLButtonElement>('btnMute');
 const btnStop = $<HTMLButtonElement>('btnStop');
 const btnClearLog = $<HTMLButtonElement>('btnClearLog');
+const btnClearLogMini = $<HTMLButtonElement>('btnClearLogMini');
 const btnToggleHub = $<HTMLButtonElement>('btnToggleHub');
 const btnToggleTunnel = $<HTMLButtonElement>('btnToggleTunnel');
 const btnRotateHub = $<HTMLButtonElement>('btnRotateHub');
@@ -73,6 +82,7 @@ const btnCopyPin = $<HTMLButtonElement>('btnCopyPin');
 const btnCopyTunnel = $<HTMLButtonElement>('btnCopyTunnel');
 const skillCount = $('skillCount');
 const chkBrainEnabled = $<HTMLInputElement>('chkBrainEnabled');
+const chkBrainVision = $<HTMLInputElement>('chkBrainVision');
 const brainProvider = $<HTMLSelectElement>('brainProvider');
 const brainModel = $<HTMLInputElement>('brainModel');
 const brainBaseUrl = $<HTMLInputElement>('brainBaseUrl');
@@ -88,17 +98,18 @@ const skillList = $('skillList');
 const followUpInput = $<HTMLInputElement>('followUpInput');
 const btnSendFollowUp = $<HTMLButtonElement>('btnSendFollowUp');
 const logList = $('logList');
+const logListMini = $('logListMini');
 const remoteAudio = $<HTMLAudioElement>('remoteAudio');
 
+let sources: DisplaySourceInfo[] = [];
+let sessionState: SessionState = 'idle';
 let hubRunning = false;
 let tunnelRunning = false;
 let lastHubStatus: PhoneHubStatus | null = null;
 let currentMode: 'local' | 'skydive' = 'local';
-
-let sources: DisplaySourceInfo[] = [];
-let sessionState: SessionState = 'idle';
+let currentBrainCfg: BrainConfigInfo | null = null;
 let pc: RTCPeerConnection | null = null;
-let dc: DataChannel | null = null;
+let dc: RTCDataChannel | null = null;
 let screenStream: MediaStream | null = null;
 let micStream: MediaStream | null = null;
 let micTrack: MediaStreamTrack | null = null;
@@ -108,15 +119,26 @@ let lastFrameMetaAt = 0;
 let inputWindow = 1;
 let sessionTimer: number | null = null;
 
-type DataChannel = RTCDataChannel;
+// Navigation rail tab switching
+document.querySelectorAll<HTMLButtonElement>('.nav-btn[data-tab]').forEach((btn) => {
+  btn.addEventListener('click', () => {
+    const tab = btn.dataset.tab;
+    document.querySelectorAll('.nav-btn[data-tab]').forEach((b) => b.classList.toggle('active', b === btn));
+    document.querySelectorAll('.tab-view').forEach((v) => v.classList.toggle('active', v.id === `tab-${tab}`));
+  });
+});
 
-function appendLog(entry: LogEntry): void {
-  const empty = logList.querySelector('.log-empty');
-  if (empty) empty.remove();
+// Quick Skydive prompt chips
+document.querySelectorAll<HTMLButtonElement>('.qchip[data-cmd]').forEach((chip) => {
+  chip.addEventListener('click', () => {
+    const cmd = chip.dataset.cmd;
+    if (cmd) void api.sendFollowUp(cmd);
+  });
+});
 
+function createLogNode(entry: LogEntry): HTMLDivElement {
   const item = document.createElement('div');
   item.className = `log-item ${entry.level}`;
-
   const head = document.createElement('div');
   head.className = 'head';
   const title = document.createElement('span');
@@ -127,19 +149,25 @@ function appendLog(entry: LogEntry): void {
   time.textContent = new Date(entry.ts).toLocaleTimeString();
   head.append(title, time);
   item.append(head);
-
   if (entry.detail) {
     const detail = document.createElement('div');
     detail.className = 'detail';
     detail.textContent = entry.detail;
     item.append(detail);
   }
+  return item;
+}
 
-  logList.append(item);
-  while (logList.children.length > 250) {
-    logList.firstElementChild?.remove();
-  }
-  logList.scrollTop = logList.scrollHeight;
+function appendLog(entry: LogEntry): void {
+  [logList, logListMini].forEach((container) => {
+    const empty = container.querySelector('.log-empty, .empty-state');
+    if (empty) empty.remove();
+    container.append(createLogNode(entry));
+    while (container.children.length > (container === logList ? 250 : 60)) {
+      container.firstElementChild?.remove();
+    }
+    container.scrollTop = container.scrollHeight;
+  });
 }
 
 function setState(next: SessionState): void {
@@ -163,35 +191,63 @@ function setState(next: SessionState): void {
   btnStop.hidden = !running;
   btnMute.disabled = !running || (currentMode !== 'local' && !micTrack);
   sourceSelect.disabled = running;
-  taskInput.disabled = running;
   chkInk.disabled = running;
 }
 
 function updateMuteUi(): void {
   api.setMuted(muted);
-  btnMute.textContent = muted ? 'Unmute Mic' : 'Mute Mic';
+  btnMute.textContent = muted ? 'Muted' : 'Mic ON';
   if (micTrack) micTrack.enabled = !muted;
 }
 
 function updateControlUi(enabled: boolean): void {
   chkControl.checked = enabled;
+  stageModeBadge.textContent = enabled ? 'CONTROL MODE' : 'GUIDE MODE';
+  stageModeBadge.classList.toggle('ctrl', enabled);
   safetyNotice.classList.toggle('warn', enabled);
   safetyNotice.innerHTML = enabled
-    ? '<strong>Desktop control ENABLED:</strong> Assistant commands will move your mouse, click, scroll, and type on the selected display. Press <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>X</kbd> anytime to stop.'
-    : '<strong>Read-only mode active:</strong> Incoming mouse and keyboard commands are decoded and logged below without moving your cursor or typing. Press <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>X</kbd> anytime to emergency-stop.';
+    ? '<strong>Control Mode active:</strong> Navi can click, scroll, type, and run actions directly on your screen. Press <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>X</kbd> anytime to emergency-stop.'
+    : '<strong>Guide Mode active:</strong> Navi sees, explains, and draws circles/highlights without clicking. Toggle <strong>Allow Control</strong> for hands-free actions. Emergency stop: <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>X</kbd>';
+}
+
+function highlightPresetCard(provider: BrainProvider): void {
+  document.querySelectorAll<HTMLButtonElement>('.pcard[data-provider]').forEach((c) => {
+    c.classList.toggle('active', c.dataset.provider === provider);
+  });
+}
+
+function applyBrainUi(cfg: BrainConfigInfo): void {
+  currentBrainCfg = cfg;
+  chkBrainEnabled.checked = cfg.enabled;
+  chkBrainVision.checked = cfg.visionEnabled;
+  chkVisionLive.checked = cfg.visionEnabled;
+  brainProvider.value = cfg.provider;
+  brainModel.value = cfg.model;
+  brainBaseUrl.value = cfg.baseUrl;
+  brainApiKey.value = '';
+  brainApiKey.placeholder = cfg.hasApiKey
+    ? 'Saved (encrypted) — paste to replace'
+    : cfg.provider === 'ollama'
+      ? 'Not needed for local Ollama'
+      : 'Paste free API key (encrypted)';
+  brainBadge.textContent = cfg.enabled
+    ? `Brain: ${cfg.provider}${cfg.visionEnabled ? ' · Vision' : ''}`
+    : 'Brain: Off';
+  brainBadge.className = cfg.enabled ? 'chip-pill ok' : 'chip-pill';
+  highlightPresetCard(cfg.provider);
 }
 
 async function refreshAuth(): Promise<void> {
   const status = await api.getAuthStatus();
   if (status.signedIn) {
-    authBadge.textContent = status.accountId ? `Signed in · ${status.accountId.slice(0, 10)}…` : 'Signed in';
-    authBadge.className = 'badge ok';
+    authBadge.textContent = status.accountId ? `Signed in · ${status.accountId.slice(0, 8)}…` : 'Signed in';
+    authBadge.className = 'chip-pill ok';
     btnSignIn.hidden = true;
     btnSwitchAccount.hidden = false;
     btnSignOut.hidden = false;
   } else {
-    authBadge.textContent = currentMode === 'local' ? 'No sign-in needed' : 'Signed out';
-    authBadge.className = currentMode === 'local' ? 'badge ok' : 'badge';
+    authBadge.textContent = currentMode === 'local' ? 'Free · No sign-in' : 'Signed out';
+    authBadge.className = currentMode === 'local' ? 'chip-pill ok' : 'chip-pill';
     btnSignIn.hidden = false;
     btnSwitchAccount.hidden = true;
     btnSignOut.hidden = true;
@@ -226,6 +282,21 @@ function updatePreview(): void {
   api.pushPreview(chosen.thumbnailDataUrl);
 }
 
+function renderDevices(devices: ConnectedDevice[]): void {
+  hubPhones.textContent = `${devices.length} phone(s) connected`;
+  hubDevices.innerHTML = '';
+  for (const d of devices) {
+    const chip = document.createElement('span');
+    chip.className = 'device-chip';
+    chip.textContent = d.name;
+    hubDevices.append(chip);
+  }
+  if (hubRunning && !tunnelRunning) {
+    phoneBadge.textContent = devices.length > 0 ? `Phone (${devices.length})` : 'Phone ready';
+    phoneBadge.className = devices.length > 0 ? 'chip-pill ok' : 'chip-pill';
+  }
+}
+
 function updateHubUi(status: PhoneHubStatus): void {
   lastHubStatus = status;
   hubRunning = status.running;
@@ -244,7 +315,7 @@ function updateHubUi(status: PhoneHubStatus): void {
   } else {
     renderDevices([]);
     phoneBadge.textContent = 'Phone off';
-    phoneBadge.className = 'badge';
+    phoneBadge.className = 'chip-pill';
   }
 }
 
@@ -257,25 +328,10 @@ function updateTunnelUi(info: TunnelStatusInfo): void {
     hubUrl.textContent = info.url;
     if (info.qrDataUrl) hubQr.src = info.qrDataUrl;
     phoneBadge.textContent = 'Online (HTTPS)';
-    phoneBadge.className = 'badge ok';
+    phoneBadge.className = 'chip-pill ok';
   } else if (lastHubStatus?.running) {
     hubUrl.textContent = lastHubStatus.url ?? '—';
     if (lastHubStatus.qrDataUrl) hubQr.src = lastHubStatus.qrDataUrl;
-  }
-}
-
-function renderDevices(devices: ConnectedDevice[]): void {
-  hubPhones.textContent = `${devices.length} phone(s) connected`;
-  hubDevices.innerHTML = '';
-  for (const d of devices) {
-    const chip = document.createElement('span');
-    chip.className = 'device-chip';
-    chip.textContent = d.name;
-    hubDevices.append(chip);
-  }
-  if (hubRunning) {
-    phoneBadge.textContent = devices.length > 0 ? `Phone (${devices.length})` : 'Phone ready';
-    phoneBadge.className = devices.length > 0 ? 'badge ok' : 'badge';
   }
 }
 
@@ -285,9 +341,7 @@ function renderSkills(skills: NaviSkillInfo[]): void {
   for (const skill of skills) {
     const row = document.createElement('div');
     row.className = 'skill-item';
-
     const meta = document.createElement('div');
-    meta.className = 'meta';
     const trig = document.createElement('div');
     trig.className = 'trigger';
     trig.textContent = `"${skill.trigger}"`;
@@ -299,13 +353,12 @@ function renderSkills(skills: NaviSkillInfo[]): void {
     const actions = document.createElement('div');
     actions.className = 'skill-actions';
     const runBtn = document.createElement('button');
-    runBtn.className = 'btn primary small';
+    runBtn.className = 'btn primary xs';
     runBtn.textContent = 'Run';
     runBtn.addEventListener('click', () => void api.runSkill(skill.trigger));
     const delBtn = document.createElement('button');
-    delBtn.className = 'btn ghost small';
-    delBtn.textContent = '✕';
-    delBtn.title = 'Delete trained task';
+    delBtn.className = 'btn ghost xs';
+    delBtn.textContent = 'Delete';
     delBtn.addEventListener('click', () => void api.deleteSkill(skill.id));
     actions.append(runBtn, delBtn);
 
@@ -319,30 +372,21 @@ function attachVideoSeiTransform(
   getDims: () => { width: number; height: number },
 ): void {
   const encSender = sender as EncodedSenderLike;
-  if (typeof encSender.createEncodedStreams !== 'function') {
-    api.log('warn', 'Insertable streams unavailable', 'H.264 SEI timing injection skipped; frames still stream.');
-    return;
-  }
-
+  if (typeof encSender.createEncodedStreams !== 'function') return;
   let streams: ReturnType<NonNullable<EncodedSenderLike['createEncodedStreams']>>;
   try {
     streams = encSender.createEncodedStreams();
-  } catch (err) {
-    api.log('warn', 'Could not attach H.264 SEI transform', String(err));
+  } catch {
     return;
   }
-
   const transformer = new TransformStream<EncodedVideoChunkLike, EncodedVideoChunkLike>({
     transform(chunk, controller) {
       const nowMs = Date.now();
       const monoNs = BigInt(Math.floor(performance.now() * 1_000_000));
-      const input = new Uint8Array(chunk.data);
-      const patched = injectSkydiveSei(input, nowMs, monoNs);
+      const patched = injectSkydiveSei(new Uint8Array(chunk.data), nowMs, monoNs);
       if (patched) {
         chunk.data = patched.buffer.slice(patched.byteOffset, patched.byteOffset + patched.byteLength) as ArrayBuffer;
       }
-
-      // Report frame metadata into the reused protocol engine (throttled lightly to ~15fps)
       if (nowMs - lastFrameMetaAt >= 60) {
         lastFrameMetaAt = nowMs;
         const { width, height } = getDims();
@@ -356,14 +400,10 @@ function attachVideoSeiTransform(
           });
         }
       }
-
       controller.enqueue(chunk);
     },
   });
-
-  streams.readable.pipeThrough(transformer).pipeTo(streams.writable).catch(() => {
-    // Expected when sender closes
-  });
+  streams.readable.pipeThrough(transformer).pipeTo(streams.writable).catch(() => {});
 }
 
 function waitForIceGatheringComplete(peer: RTCPeerConnection, timeoutMs = 5000): Promise<void> {
@@ -387,20 +427,10 @@ async function stopSession(reason?: string): Promise<void> {
     window.clearTimeout(sessionTimer);
     sessionTimer = null;
   }
-  if (pc || dc || screenStream || micStream) {
-    setState('stopping');
-  }
-  try {
-    dc?.close();
-  } catch {
-    // ignore
-  }
+  if (pc || dc || screenStream || micStream) setState('stopping');
+  try { dc?.close(); } catch {}
   dc = null;
-  try {
-    pc?.close();
-  } catch {
-    // ignore
-  }
+  try { pc?.close(); } catch {}
   pc = null;
   screenStream?.getTracks().forEach((t) => t.stop());
   screenStream = null;
@@ -408,7 +438,6 @@ async function stopSession(reason?: string): Promise<void> {
   micStream = null;
   micTrack = null;
   remoteAudio.srcObject = null;
-
   await api.stopProtocol(reason);
   setState('idle');
 }
@@ -419,10 +448,8 @@ async function startSession(): Promise<void> {
     api.log('warn', 'Select a display to share.');
     return;
   }
-
   const task = taskInput.value.trim();
 
-  // Local mode: zero sign-in required + offline Windows voice!
   if (currentMode === 'local') {
     muted = chkMuted.checked;
     setState('connecting');
@@ -434,9 +461,10 @@ async function startSession(): Promise<void> {
 
   const auth = await api.getAuthStatus();
   if (!auth.signedIn) {
-    api.log('warn', 'ChatGPT Skydive mode requires sign-in. Switch to Local mode (No Sign-In) or click Optional Sign-in.');
+    api.log('warn', 'OpenAI Skydive mode requires sign-in. Stay in Navi Free Engine or click Skydive Sign-in.');
     return;
   }
+
   const voice = task === '';
   const ink = chkInk.checked;
   muted = chkMuted.checked;
@@ -445,10 +473,7 @@ async function startSession(): Promise<void> {
   inputWindow += 1;
 
   setState('connecting');
-  api.log('info', voice ? 'Starting Live Voice session…' : 'Starting typed task session…', task || undefined);
-
   try {
-    // 1. Capture screen
     screenStream = await navigator.mediaDevices.getUserMedia({
       audio: false,
       video: {
@@ -463,8 +488,6 @@ async function startSession(): Promise<void> {
     });
     const videoTrack = screenStream.getVideoTracks()[0];
     if (!videoTrack) throw new Error('No desktop video track captured.');
-
-    // 2. Capture microphone for Live Voice
     if (voice) {
       micStream = await navigator.mediaDevices.getUserMedia({
         audio: { echoCancellation: true, noiseSuppression: true },
@@ -474,207 +497,66 @@ async function startSession(): Promise<void> {
       if (micTrack) micTrack.enabled = !muted;
     }
 
-    // 3. Build WebRTC PeerConnection with Insertable Streams (matches Joyride mh.java)
     const peer = new RTCPeerConnection({
       bundlePolicy: 'max-bundle',
       iceServers: [],
       encodedInsertableStreams: true,
     } as RTCConfiguration);
     pc = peer;
-
     peer.ontrack = (event) => {
       if (event.track.kind === 'audio') {
         remoteAudio.srcObject = event.streams[0] ?? new MediaStream([event.track]);
         remoteAudio.play().catch(() => {});
       }
     };
-
     peer.onconnectionstatechange = () => {
       const state = peer.connectionState;
-      if (state === 'disconnected') {
-        api.interruptProtocol();
-        api.log('warn', 'WebRTC disconnected; waiting for recovery…');
-      } else if (state === 'failed' || state === 'closed') {
-        if (sessionState === 'connecting' || sessionState === 'active') {
-          void stopSession(`WebRTC peer ${state}`);
-        }
+      if (state === 'disconnected') api.interruptProtocol();
+      else if ((state === 'failed' || state === 'closed') && (sessionState === 'connecting' || sessionState === 'active')) {
+        void stopSession(`WebRTC peer ${state}`);
       }
     };
+    if (micTrack && micStream) peer.addTransceiver(micTrack, { direction: 'sendrecv', streams: [micStream] });
+    else peer.addTransceiver('audio', { direction: 'sendonly' });
 
-    if (micTrack && micStream) {
-      peer.addTransceiver(micTrack, { direction: 'sendrecv', streams: [micStream] });
-    } else {
-      peer.addTransceiver('audio', { direction: 'sendonly' });
-    }
-
-    const videoTransceiver = peer.addTransceiver(videoTrack, {
-      direction: 'sendonly',
-      streams: [screenStream],
-    });
-
-    // Prefer H.264 (Joyride requires H.264 for SEI TIME injection)
+    const videoTransceiver = peer.addTransceiver(videoTrack, { direction: 'sendonly', streams: [screenStream] });
     const caps = RTCRtpSender.getCapabilities?.('video');
     const h264Codecs = caps?.codecs.filter((c) => c.mimeType.toLowerCase() === 'video/h264') ?? [];
     if (h264Codecs.length > 0 && typeof videoTransceiver.setCodecPreferences === 'function') {
       videoTransceiver.setCodecPreferences(h264Codecs);
     }
-
-    // Cap video bitrate at 1.5 Mbps (matches Joyride mh.java)
     const senderParams = videoTransceiver.sender.getParameters();
-    if (!senderParams.encodings || senderParams.encodings.length === 0) {
-      senderParams.encodings = [{}];
-    }
-    for (const enc of senderParams.encodings) {
-      enc.maxBitrate = 1_500_000;
-    }
-    await videoTransceiver.sender.setParameters(senderParams).catch(() => {
-      api.log('warn', 'Using WebRTC default rate control');
-    });
-
+    if (!senderParams.encodings || senderParams.encodings.length === 0) senderParams.encodings = [{}];
+    for (const enc of senderParams.encodings) enc.maxBitrate = 1_500_000;
+    await videoTransceiver.sender.setParameters(senderParams).catch(() => {});
     attachVideoSeiTransform(videoTransceiver.sender, () => {
-      const settings = videoTrack.getSettings();
-      return { width: settings.width ?? 1280, height: settings.height ?? 720 };
+      const s = videoTrack.getSettings();
+      return { width: s.width ?? 1280, height: s.height ?? 720 };
     });
 
-    // Negotiated DataChannel id=0 (matches Joyride session.mjs / mh.java)
-    const channel = peer.createDataChannel('skydive', {
-      negotiated: true,
-      id: 0,
-      ordered: true,
-    });
+    const channel = peer.createDataChannel('skydive', { negotiated: true, id: 0, ordered: true });
     dc = channel;
-
     channel.onmessage = (event) => {
-      if (typeof event.data === 'string') {
-        api.sendDataChannelMessage(event.data);
-      }
-    };
-    channel.onerror = () => {
-      api.log('error', 'DataChannel error');
+      if (typeof event.data === 'string') api.sendDataChannelMessage(event.data);
     };
 
-    // 4. Offer -> ICE gathering -> POST https://chatgpt.com/realtime/sd
     const offer = await peer.createOffer();
     await peer.setLocalDescription(offer);
     await waitForIceGatheringComplete(peer, 5000);
-
     const localSdp = peer.localDescription?.sdp;
     if (!localSdp) throw new Error('Failed to generate SDP offer.');
 
     const answer = await api.sendOffer({ sdp: localSdp, ink });
-    await api.startProtocol({
-      sessionId: answer.sessionId,
-      task,
-      ink,
-      sourceId,
-    });
-
+    await api.startProtocol({ sessionId: answer.sessionId, task, ink, sourceId });
     await peer.setRemoteDescription({ type: 'answer', sdp: answer.sdp });
     updateMuteUi();
-    api.log('info', 'WebRTC answer applied', `Session: ${answer.sessionId.slice(0, 12)}…`);
-
-    // 30-minute safety cap
-    sessionTimer = window.setTimeout(() => {
-      void stopSession('Maximum session duration (30m) reached');
-    }, 30 * 60_000);
+    sessionTimer = window.setTimeout(() => void stopSession('Max session duration (30m) reached'), 30 * 60_000);
   } catch (err) {
-    const msg = err instanceof Error ? err.message : String(err);
-    api.log('error', 'Failed to start session', msg);
+    api.log('error', 'Failed to start session', err instanceof Error ? err.message : String(err));
     await stopSession();
     setState('error');
   }
 }
-
-// Wire UI events
-btnSignIn.addEventListener('click', async () => {
-  setState('signing_in');
-  try {
-    await api.signIn(false);
-    await refreshAuth();
-    setState('idle');
-  } catch {
-    setState('idle');
-  }
-});
-
-btnSwitchAccount.addEventListener('click', async () => {
-  setState('signing_in');
-  try {
-    await api.signIn(true);
-    await refreshAuth();
-    setState('idle');
-  } catch {
-    setState('idle');
-  }
-});
-
-btnSignOut.addEventListener('click', async () => {
-  await stopSession('Signed out');
-  await api.signOut();
-  await refreshAuth();
-});
-
-btnRefreshSources.addEventListener('click', () => {
-  void refreshSources();
-});
-modeSelect.addEventListener('change', async () => {
-  currentMode = await api.setMode(modeSelect.value === 'skydive' ? 'skydive' : 'local');
-  await refreshAuth();
-});
-sourceSelect.addEventListener('change', updatePreview);
-
-chkSpeak.addEventListener('change', async () => {
-  await api.setSpeakEnabled(chkSpeak.checked);
-});
-chkControl.addEventListener('change', async () => {
-  const actual = await api.setControlEnabled(chkControl.checked);
-  updateControlUi(actual);
-});
-
-btnStart.addEventListener('click', () => {
-  void startSession();
-});
-btnStop.addEventListener('click', () => {
-  void stopSession('Stopped by user');
-});
-btnMute.addEventListener('click', async () => {
-  muted = !muted;
-  if (currentMode === 'local' && sessionState === 'active') {
-    if (muted) await api.stopVoice();
-    else await api.startVoice();
-  }
-  updateMuteUi();
-});
-btnClearLog.addEventListener('click', () => {
-  logList.innerHTML = '<div class="log-empty">Log cleared.</div>';
-});
-
-btnToggleHub.addEventListener('click', async () => {
-  try {
-    const status = hubRunning ? await api.stopHub() : await api.startHub();
-    updateHubUi(status);
-  } catch (err) {
-    api.log('error', 'Phone Hub error', err instanceof Error ? err.message : String(err));
-  }
-});
-
-btnRotateHub.addEventListener('click', async () => {
-  updateHubUi(await api.rotateHubPairing());
-});
-
-btnToggleTunnel.addEventListener('click', async () => {
-  btnToggleTunnel.disabled = true;
-  btnToggleTunnel.textContent = tunnelRunning ? 'Stopping…' : 'Starting HTTPS…';
-  try {
-    const info = tunnelRunning ? await api.stopTunnel() : await api.startTunnel();
-    updateHubUi(await api.getHubStatus());
-    updateTunnelUi(info);
-  } catch (err) {
-    api.log('error', 'Tunnel error', err instanceof Error ? err.message : String(err));
-  } finally {
-    btnToggleTunnel.disabled = false;
-  }
-});
 
 async function copyText(text: string, label: string): Promise<void> {
   if (!text || text === '—' || text === '------') return;
@@ -686,26 +568,102 @@ async function copyText(text: string, label: string): Promise<void> {
   }
 }
 
-function applyBrainUi(cfg: BrainConfigInfo): void {
-  chkBrainEnabled.checked = cfg.enabled;
-  brainProvider.value = cfg.provider;
-  brainModel.value = cfg.model;
-  brainBaseUrl.value = cfg.baseUrl;
-  brainApiKey.value = '';
-  brainApiKey.placeholder = cfg.hasApiKey
-    ? 'API key saved (encrypted) — paste to replace'
-    : cfg.provider === 'ollama'
-      ? 'Not needed for local Ollama'
-      : 'Paste API key (stored encrypted)';
-  brainBadge.textContent = cfg.enabled ? `Brain: ${cfg.provider}` : 'Brain: Off';
-  brainBadge.className = cfg.enabled ? 'badge ok' : 'badge';
-}
+// Event listeners
+btnSignIn.addEventListener('click', async () => {
+  setState('signing_in');
+  try { await api.signIn(false); await refreshAuth(); } finally { setState('idle'); }
+});
+btnSwitchAccount.addEventListener('click', async () => {
+  setState('signing_in');
+  try { await api.signIn(true); await refreshAuth(); } finally { setState('idle'); }
+});
+btnSignOut.addEventListener('click', async () => {
+  await stopSession('Signed out');
+  await api.signOut();
+  await refreshAuth();
+});
+btnEmergencyKill.addEventListener('click', () => {
+  void api.setControlEnabled(false);
+  void stopSession('Emergency stop');
+});
+btnRefreshSources.addEventListener('click', () => void refreshSources());
+btnClearDrawings.addEventListener('click', () => api.clearAnnotations());
+modeSelect.addEventListener('change', async () => {
+  currentMode = await api.setMode(modeSelect.value === 'skydive' ? 'skydive' : 'local');
+  await refreshAuth();
+});
+sourceSelect.addEventListener('change', updatePreview);
 
+chkSpeak.addEventListener('change', () => void api.setSpeakEnabled(chkSpeak.checked));
+chkControl.addEventListener('change', async () => updateControlUi(await api.setControlEnabled(chkControl.checked)));
+chkVisionLive.addEventListener('change', async () => {
+  if (!currentBrainCfg) return;
+  const saved = await api.saveBrain({
+    enabled: currentBrainCfg.enabled,
+    provider: currentBrainCfg.provider,
+    baseUrl: currentBrainCfg.baseUrl,
+    model: currentBrainCfg.model,
+    visionEnabled: chkVisionLive.checked,
+  });
+  applyBrainUi(saved);
+});
+
+btnStart.addEventListener('click', () => void startSession());
+btnStop.addEventListener('click', () => void stopSession('Stopped by user'));
+btnMute.addEventListener('click', async () => {
+  muted = !muted;
+  if (currentMode === 'local' && sessionState === 'active') {
+    if (muted) await api.stopVoice();
+    else await api.startVoice();
+  }
+  updateMuteUi();
+});
+
+const clearLogs = () => {
+  logList.innerHTML = '<div class="log-empty">Log cleared.</div>';
+  logListMini.innerHTML = '<div class="empty-state"><p>Ready for your next command.</p></div>';
+};
+btnClearLog.addEventListener('click', clearLogs);
+btnClearLogMini.addEventListener('click', clearLogs);
+
+btnToggleHub.addEventListener('click', async () => {
+  try {
+    updateHubUi(hubRunning ? await api.stopHub() : await api.startHub());
+  } catch (err) {
+    api.log('error', 'Phone Hub error', err instanceof Error ? err.message : String(err));
+  }
+});
+btnRotateHub.addEventListener('click', async () => updateHubUi(await api.rotateHubPairing()));
+btnToggleTunnel.addEventListener('click', async () => {
+  btnToggleTunnel.disabled = true;
+  btnToggleTunnel.textContent = tunnelRunning ? 'Stopping…' : 'Starting HTTPS…';
+  try {
+    const info = tunnelRunning ? await api.stopTunnel() : await api.startTunnel();
+    updateHubUi(await api.getHubStatus());
+    updateTunnelUi(info);
+  } finally {
+    btnToggleTunnel.disabled = false;
+  }
+});
 btnCopyUrl.addEventListener('click', () => void copyText(hubUrl.textContent ?? '', 'Hub URL'));
 btnCopyPin.addEventListener('click', () => void copyText(hubPin.textContent ?? '', 'Pairing PIN'));
 btnCopyTunnel.addEventListener('click', () =>
   void copyText('cloudflared tunnel --url http://localhost:3780', 'tunnel command'),
 );
+
+// Brain preset cards
+document.querySelectorAll<HTMLButtonElement>('.pcard[data-provider]').forEach((card) => {
+  card.addEventListener('click', () => {
+    const p = card.dataset.provider as BrainProvider;
+    const preset = BRAIN_PRESETS[p];
+    if (!preset) return;
+    brainProvider.value = p;
+    brainBaseUrl.value = preset.baseUrl;
+    brainModel.value = preset.model;
+    chkBrainVision.checked = preset.vision;
+    highlightPresetCard(p);
+  });
+});
 
 brainProvider.addEventListener('change', () => {
   const p = brainProvider.value as BrainProvider;
@@ -713,6 +671,8 @@ brainProvider.addEventListener('change', () => {
   if (preset) {
     brainBaseUrl.value = preset.baseUrl;
     brainModel.value = preset.model;
+    chkBrainVision.checked = preset.vision;
+    highlightPresetCard(p);
   }
 });
 
@@ -723,10 +683,11 @@ btnSaveBrain.addEventListener('click', async () => {
       provider: brainProvider.value as BrainProvider,
       baseUrl: brainBaseUrl.value.trim(),
       model: brainModel.value.trim(),
+      visionEnabled: chkBrainVision.checked,
       apiKey: brainApiKey.value.trim() || undefined,
     });
     applyBrainUi(saved);
-    brainStatus.textContent = 'Saved';
+    brainStatus.textContent = 'Saved ✓';
   } catch (err) {
     brainStatus.textContent = err instanceof Error ? err.message : String(err);
   }
@@ -740,10 +701,11 @@ btnTestBrain.addEventListener('click', async () => {
       provider: brainProvider.value as BrainProvider,
       baseUrl: brainBaseUrl.value.trim(),
       model: brainModel.value.trim(),
+      visionEnabled: chkBrainVision.checked,
       apiKey: brainApiKey.value.trim() || undefined,
     });
     const res = await api.testBrain();
-    brainStatus.textContent = res.ok ? `OK (${res.latencyMs ?? 0}ms)` : 'Failed — check log';
+    brainStatus.textContent = res.ok ? `Connected (${res.latencyMs ?? 0}ms)` : 'Failed — check Log';
     applyBrainUi(await api.getBrain());
   } catch (err) {
     brainStatus.textContent = err instanceof Error ? err.message : String(err);
@@ -757,21 +719,14 @@ btnClearMemory.addEventListener('click', async () => {
 
 btnSaveSkill.addEventListener('click', async () => {
   const trigger = skillTrigger.value.trim();
-  const steps = skillSteps.value
-    .split(/\r?\n/)
-    .map((s) => s.trim())
-    .filter(Boolean);
+  const steps = skillSteps.value.split(/\r?\n/).map((s) => s.trim()).filter(Boolean);
   if (!trigger || steps.length === 0) {
     api.log('warn', 'Enter a trigger phrase and at least one step.');
     return;
   }
-  try {
-    await api.saveSkill({ trigger, steps });
-    skillTrigger.value = '';
-    skillSteps.value = '';
-  } catch (err) {
-    api.log('error', 'Could not save task', err instanceof Error ? err.message : String(err));
-  }
+  await api.saveSkill({ trigger, steps });
+  skillTrigger.value = '';
+  skillSteps.value = '';
 });
 
 async function submitFollowUp(): Promise<void> {
@@ -780,32 +735,21 @@ async function submitFollowUp(): Promise<void> {
   followUpInput.value = '';
   await api.sendFollowUp(text);
 }
-
 btnSendFollowUp.addEventListener('click', () => void submitFollowUp());
 followUpInput.addEventListener('keydown', (e) => {
   if (e.key === 'Enter') void submitFollowUp();
 });
 
-// Wire main-process IPC events
+// IPC events
 api.onLog(appendLog);
-api.onProtocolSend((raw) => {
-  if (dc && dc.readyState === 'open') {
-    dc.send(raw);
-  }
-});
-api.onProtocolReady(() => {
-  setState('active');
-});
+api.onProtocolSend((raw) => { if (dc && dc.readyState === 'open') dc.send(raw); });
+api.onProtocolReady(() => setState('active'));
 api.onProtocolEnd((info) => {
-  if (info.isError) {
-    api.log('error', info.message ?? 'Navi session ended with error');
-  }
+  if (info.isError) api.log('error', info.message ?? 'Session ended with error');
   void stopSession();
 });
 api.onControlChanged(updateControlUi);
-api.onEmergencyStop(() => {
-  void stopSession('Emergency stop');
-});
+api.onEmergencyStop(() => void stopSession('Emergency stop'));
 api.onRemoteStart((task) => {
   if (sessionState === 'idle' || sessionState === 'error') {
     taskInput.value = task;

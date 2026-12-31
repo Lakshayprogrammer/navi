@@ -40,14 +40,20 @@ html, body {
   display: inline-flex;
   align-items: center;
   gap: 10px;
-  padding: 8px 14px;
+  padding: 9px 16px;
   border-radius: 999px;
-  color: #eef1f7;
-  background: rgba(13, 16, 23, 0.86);
-  border: 1px solid rgba(255, 255, 255, 0.14);
-  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.45);
-  backdrop-filter: blur(12px);
-  max-width: min(640px, 86vw);
+  color: #f3f6fc;
+  background: rgba(10, 12, 19, 0.88);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  box-shadow: 0 12px 36px rgba(0, 0, 0, 0.55), 0 0 24px rgba(56, 189, 248, 0.16);
+  backdrop-filter: blur(18px);
+  max-width: min(680px, 88vw);
+  transition: border-color 180ms ease, box-shadow 180ms ease;
+}
+
+.pill.thinking {
+  border-color: rgba(129, 140, 248, 0.7);
+  box-shadow: 0 12px 36px rgba(0, 0, 0, 0.55), 0 0 28px rgba(129, 140, 248, 0.35);
 }
 
 .orb {
