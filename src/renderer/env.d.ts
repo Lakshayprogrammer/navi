@@ -100,6 +100,15 @@ export interface BrainTestResult {
   latencyMs?: number;
 }
 
+export interface TunnelStatusInfo {
+  running: boolean;
+  url: string | null;
+  pairUrl: string | null;
+  qrDataUrl: string | null;
+  error: string | null;
+  installed: boolean;
+}
+
 export interface NaviSkillInfo {
   id: string;
   trigger: string;
@@ -138,6 +147,9 @@ export interface NaviApi {
   startHub: () => Promise<PhoneHubStatus>;
   stopHub: () => Promise<PhoneHubStatus>;
   rotateHubPairing: () => Promise<PhoneHubStatus>;
+  getTunnelStatus: () => Promise<TunnelStatusInfo>;
+  startTunnel: () => Promise<TunnelStatusInfo>;
+  stopTunnel: () => Promise<TunnelStatusInfo>;
   pushPreview: (dataUrl: string) => void;
   getBrain: () => Promise<BrainConfigInfo>;
   saveBrain: (payload: BrainSavePayload) => Promise<BrainConfigInfo>;
@@ -178,6 +190,7 @@ export interface NaviApi {
   onSetMuted: (cb: (muted: boolean) => void) => () => void;
   onVoiceStatus: (cb: (info: { status: 'idle' | 'listening' | 'error'; detail?: string }) => void) => () => void;
   onDevicesChanged: (cb: (devices: ConnectedDevice[]) => void) => () => void;
+  onTunnelChanged: (cb: (info: TunnelStatusInfo) => void) => () => void;
   onSkillsChanged: (cb: (skills: NaviSkillInfo[]) => void) => () => void;
   onOverlayState: (cb: (state: OverlayState) => void) => () => void;
   onOverlayInk: (cb: (payload: { ink: InkPayload; frameWidth: number; frameHeight: number }) => void) => () => void;

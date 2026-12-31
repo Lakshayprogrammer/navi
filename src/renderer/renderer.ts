@@ -8,6 +8,7 @@ import type {
   NaviSkillInfo,
   PhoneHubStatus,
   SessionState,
+  TunnelStatusInfo,
 } from './env.js';
 
 const BRAIN_PRESETS: Record<BrainProvider, { baseUrl: string; model: string }> = {
@@ -58,6 +59,7 @@ const btnMute = $<HTMLButtonElement>('btnMute');
 const btnStop = $<HTMLButtonElement>('btnStop');
 const btnClearLog = $<HTMLButtonElement>('btnClearLog');
 const btnToggleHub = $<HTMLButtonElement>('btnToggleHub');
+const btnToggleTunnel = $<HTMLButtonElement>('btnToggleTunnel');
 const btnRotateHub = $<HTMLButtonElement>('btnRotateHub');
 const hubIdle = $('hubIdle');
 const hubActive = $('hubActive');
@@ -89,6 +91,8 @@ const logList = $('logList');
 const remoteAudio = $<HTMLAudioElement>('remoteAudio');
 
 let hubRunning = false;
+let tunnelRunning = false;
+let lastHubStatus: PhoneHubStatus | null = null;
 let currentMode: 'local' | 'skydive' = 'local';
 
 let sources: DisplaySourceInfo[] = [];
@@ -223,6 +227,7 @@ function updatePreview(): void {
 }
 
 function updateHubUi(status: PhoneHubStatus): void {
+  lastHubStatus = status;
   hubRunning = status.running;
   btnToggleHub.textContent = status.running ? 'Stop Hub' : 'Pair Phone';
   btnToggleHub.classList.toggle('stop', status.running);
@@ -232,14 +237,30 @@ function updateHubUi(status: PhoneHubStatus): void {
   hubActive.hidden = !status.running;
 
   if (status.running) {
-    if (status.qrDataUrl) hubQr.src = status.qrDataUrl;
-    hubUrl.textContent = status.url ?? '—';
+    if (status.qrDataUrl && !tunnelRunning) hubQr.src = status.qrDataUrl;
+    if (!tunnelRunning) hubUrl.textContent = status.url ?? '—';
     hubPin.textContent = status.pin ?? '------';
     renderDevices(status.devices ?? []);
   } else {
     renderDevices([]);
     phoneBadge.textContent = 'Phone off';
     phoneBadge.className = 'badge';
+  }
+}
+
+function updateTunnelUi(info: TunnelStatusInfo): void {
+  tunnelRunning = info.running && Boolean(info.url);
+  btnToggleTunnel.textContent = tunnelRunning ? 'Stop HTTPS Tunnel' : 'Mobile Data (HTTPS)';
+  btnToggleTunnel.classList.toggle('stop', tunnelRunning);
+  btnToggleTunnel.classList.toggle('ghost', !tunnelRunning);
+  if (tunnelRunning && info.url) {
+    hubUrl.textContent = info.url;
+    if (info.qrDataUrl) hubQr.src = info.qrDataUrl;
+    phoneBadge.textContent = 'Online (HTTPS)';
+    phoneBadge.className = 'badge ok';
+  } else if (lastHubStatus?.running) {
+    hubUrl.textContent = lastHubStatus.url ?? '—';
+    if (lastHubStatus.qrDataUrl) hubQr.src = lastHubStatus.qrDataUrl;
   }
 }
 
@@ -641,6 +662,20 @@ btnRotateHub.addEventListener('click', async () => {
   updateHubUi(await api.rotateHubPairing());
 });
 
+btnToggleTunnel.addEventListener('click', async () => {
+  btnToggleTunnel.disabled = true;
+  btnToggleTunnel.textContent = tunnelRunning ? 'Stopping…' : 'Starting HTTPS…';
+  try {
+    const info = tunnelRunning ? await api.stopTunnel() : await api.startTunnel();
+    updateHubUi(await api.getHubStatus());
+    updateTunnelUi(info);
+  } catch (err) {
+    api.log('error', 'Tunnel error', err instanceof Error ? err.message : String(err));
+  } finally {
+    btnToggleTunnel.disabled = false;
+  }
+});
+
 async function copyText(text: string, label: string): Promise<void> {
   if (!text || text === '—' || text === '------') return;
   try {
@@ -787,6 +822,7 @@ api.onVoiceStatus(({ status }) => {
   }
 });
 api.onDevicesChanged(renderDevices);
+api.onTunnelChanged(updateTunnelUi);
 api.onSkillsChanged(renderSkills);
 api.onOverlayToggleMute(() => {
   muted = !muted;
@@ -801,6 +837,7 @@ void (async () => {
   await refreshSources();
   updateControlUi(await api.getControlEnabled());
   updateHubUi(await api.getHubStatus());
+  updateTunnelUi(await api.getTunnelStatus());
   applyBrainUi(await api.getBrain());
   renderSkills(await api.listSkills());
   setState('idle');

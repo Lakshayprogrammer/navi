@@ -16,6 +16,7 @@ import type {
   SessionState,
   SignalingAnswer,
   SignalingOfferRequest,
+  TunnelStatusInfo,
 } from './types';
 
 function subscribe<T>(channel: string, cb: (payload: T) => void): () => void {
@@ -41,6 +42,9 @@ const naviApi = {
   startHub: (): Promise<PhoneHubStatus> => ipcRenderer.invoke('hub:start'),
   stopHub: (): Promise<PhoneHubStatus> => ipcRenderer.invoke('hub:stop'),
   rotateHubPairing: (): Promise<PhoneHubStatus> => ipcRenderer.invoke('hub:rotate'),
+  getTunnelStatus: (): Promise<TunnelStatusInfo> => ipcRenderer.invoke('tunnel:status'),
+  startTunnel: (): Promise<TunnelStatusInfo> => ipcRenderer.invoke('tunnel:start'),
+  stopTunnel: (): Promise<TunnelStatusInfo> => ipcRenderer.invoke('tunnel:stop'),
   pushPreview: (dataUrl: string): void => ipcRenderer.send('hub:preview', dataUrl),
 
   // Navi Brain (AI provider config & test)
@@ -97,6 +101,7 @@ const naviApi = {
   onVoiceStatus: (cb: (info: { status: 'idle' | 'listening' | 'error'; detail?: string }) => void) =>
     subscribe('event:voiceStatus', cb),
   onDevicesChanged: (cb: (devices: ConnectedDevice[]) => void) => subscribe<ConnectedDevice[]>('event:devices', cb),
+  onTunnelChanged: (cb: (info: TunnelStatusInfo) => void) => subscribe<TunnelStatusInfo>('event:tunnel', cb),
   onSkillsChanged: (cb: (skills: NaviSkillInfo[]) => void) => subscribe<NaviSkillInfo[]>('event:skills', cb),
   onOverlayState: (cb: (state: OverlayState) => void) => subscribe<OverlayState>('overlay:state', cb),
   onOverlayInk: (cb: (payload: { ink: InkPayload; frameWidth: number; frameHeight: number }) => void) =>

@@ -150,3 +150,12 @@ export interface BrainTestResult {
   latencyMs?: number;
 }
 
+export interface TunnelStatusInfo {
+  running: boolean;
+  url: string | null;
+  pairUrl: string | null;
+  qrDataUrl: string | null;
+  error: string | null;
+  installed: boolean;
+}
+

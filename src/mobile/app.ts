@@ -609,9 +609,18 @@ if ('serviceWorker' in navigator) {
 }
 
 const hash = window.location.hash;
-if (hash.startsWith('#pair=')) {
-  token = decodeURIComponent(hash.slice('#pair='.length));
-  localStorage.setItem(TOKEN_KEY, token);
+if (hash.includes('pair=')) {
+  const hashParams = new URLSearchParams(hash.slice(1));
+  const p = hashParams.get('pair');
+  const h = hashParams.get('hub');
+  if (p) {
+    token = p;
+    localStorage.setItem(TOKEN_KEY, token);
+  }
+  if (h) {
+    hubBase = h.replace(/\/+$/, '');
+    localStorage.setItem(HUB_URL_KEY, hubBase);
+  }
   window.history.replaceState(null, '', window.location.pathname);
 } else {
   token = localStorage.getItem(TOKEN_KEY) ?? '';

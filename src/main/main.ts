@@ -18,6 +18,7 @@ import { LocalAssistant } from './localAssistant';
 import { NaviHub } from './naviHub';
 import { postSkydiveOffer, SignalingError } from './signaling';
 import { SkillStore } from './skillStore';
+import { TunnelManager, type TunnelStatus } from './tunnel';
 import { WindowsVoiceEngine } from './voiceEngine';
 import type {
   BrainSavePayload,
@@ -31,6 +32,7 @@ import type {
   RemoteCommandPayload,
   SessionState,
   SignalingOfferRequest,
+  TunnelStatusInfo,
 } from './types';
 
 interface ProtocolHostInstance {
@@ -66,7 +68,16 @@ let naviBrain: NaviBrain;
 let localAssistant: LocalAssistant;
 let voiceEngine: WindowsVoiceEngine;
 let naviHub: NaviHub;
+const tunnelManager = new TunnelManager();
 let assistantMode: 'local' | 'skydive' = 'local';
+
+async function buildTunnelInfo(raw: TunnelStatus): Promise<TunnelStatusInfo> {
+  if (!raw.url) {
+    return { ...raw, pairUrl: null, qrDataUrl: null };
+  }
+  const { pairUrl, qrDataUrl } = await naviHub.makeExternalPairInfo(raw.url);
+  return { ...raw, pairUrl, qrDataUrl };
+}
 
 function syncSkillsEverywhere(): void {
   const list = skillStore.list();
@@ -360,11 +371,53 @@ function registerIpc(): void {
   ipcMain.handle('hub:status', () => naviHub.getStatus());
   ipcMain.handle('hub:start', () => naviHub.start());
   ipcMain.handle('hub:stop', () => {
+    tunnelManager.stop();
     naviHub.stop();
+    mainWindow?.webContents.send('event:tunnel', {
+      running: false,
+      url: null,
+      pairUrl: null,
+      qrDataUrl: null,
+      error: null,
+      installed: true,
+    });
     emitLog('info', 'Navi Phone Hub stopped');
     return naviHub.getStatus();
   });
-  ipcMain.handle('hub:rotate', () => naviHub.rotatePairing());
+  ipcMain.handle('hub:rotate', async () => {
+    const status = await naviHub.rotatePairing();
+    const ts = tunnelManager.getStatus();
+    if (ts.url) {
+      mainWindow?.webContents.send('event:tunnel', await buildTunnelInfo(ts));
+    }
+    return status;
+  });
+
+  // One-click HTTPS Mobile Data Tunnel (Cloudflare Quick Tunnel)
+  ipcMain.handle('tunnel:status', async () => buildTunnelInfo(tunnelManager.getStatus()));
+  ipcMain.handle('tunnel:start', async () => {
+    const hubStatus = await naviHub.start();
+    emitLog('info', 'Starting HTTPS tunnel for mobile data…');
+    const raw = await tunnelManager.start(hubStatus.port, (next) => {
+      void buildTunnelInfo(next).then((info) => {
+        mainWindow?.webContents.send('event:tunnel', info);
+      });
+    });
+    const info = await buildTunnelInfo(raw);
+    if (info.url) {
+      emitLog('info', 'Mobile Data Tunnel LIVE (HTTPS)', info.url);
+    } else if (info.error) {
+      emitLog('warn', 'Tunnel error', info.error);
+    }
+    return info;
+  });
+  ipcMain.handle('tunnel:stop', async () => {
+    tunnelManager.stop();
+    emitLog('info', 'Mobile Data Tunnel stopped');
+    const info = await buildTunnelInfo(tunnelManager.getStatus());
+    mainWindow?.webContents.send('event:tunnel', info);
+    return info;
+  });
   ipcMain.on('hub:preview', (_event, dataUrl: string) => {
     if (typeof dataUrl === 'string' && dataUrl.startsWith('data:image/')) {
       latestPreviewDataUrl = dataUrl;
@@ -687,6 +740,7 @@ app.whenReady().then(() => {
 app.on('will-quit', () => {
   globalShortcut.unregisterAll();
   stopProtocolHost();
+  tunnelManager.stop();
   voiceEngine?.dispose();
   localAssistant?.dispose();
   naviHub?.stop();

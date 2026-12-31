@@ -223,6 +223,17 @@ export class NaviHub {
     };
   }
 
+  async makeExternalPairInfo(externalBaseUrl: string): Promise<{ pairUrl: string; qrDataUrl: string }> {
+    const clean = externalBaseUrl.replace(/\/+$/, '');
+    const pairUrl = `${clean}/#pair=${this.token}`;
+    const qrDataUrl = await QRCode.toDataURL(pairUrl, {
+      width: 220,
+      margin: 1,
+      color: { dark: '#0b0c10', light: '#eef1f7' },
+    });
+    return { pairUrl, qrDataUrl };
+  }
+
   async start(): Promise<PhoneHubStatus> {
     if (this.server) return this.getStatus();
 
