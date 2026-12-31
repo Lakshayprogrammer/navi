@@ -7,11 +7,16 @@
   <link rel="stylesheet" href="styles.css" />
 </head>
 <body>
+  <div class="ambient-bg" aria-hidden="true">
+    <span class="blob b1"></span>
+    <span class="blob b2"></span>
+    <span class="blob b3"></span>
+  </div>
   <div class="shell">
     <!-- Slim Left Navigation Rail -->
     <aside class="rail">
       <div class="rail-brand" title="Navi">
-        <span class="orb" id="headerOrb" aria-hidden="true"><i></i><i></i><i></i></span>
+        <div class="mascot-slot rail-mascot" id="headerOrb"></div>
       </div>
       <nav class="rail-nav" aria-label="Primary">
         <button class="nav-btn active" data-tab="live" title="Live Assistant">
@@ -51,6 +56,7 @@
           <span class="chip-pill" id="brainBadge">Brain: Ollama</span>
           <span class="chip-pill" id="phoneBadge">Phone off</span>
           <span class="chip-pill ok" id="authBadge">Free · No sign-in</span>
+          <button class="btn ghost xs theme-btn" id="btnThemeToggle" title="Switch Light / Dark Liquid Glass">☀</button>
           <button class="btn ghost xs" id="btnSwitchAccount" hidden>Switch</button>
           <button class="btn ghost xs" id="btnSignOut" hidden>Sign out</button>
           <button class="btn ghost xs" id="btnSignIn">Skydive Sign-in</button>
@@ -121,6 +127,16 @@
           </div>
 
           <div class="stream-col">
+            <div class="glass-card mascot-card">
+              <div class="mascot-slot hero-mascot" id="heroMascot" title="Move your cursor — Navi watches & morphs with every action!"></div>
+              <div class="mascot-meta">
+                <strong id="mascotTitle">Navi Ready</strong>
+                <span class="muted" id="mascotSub">Move cursor · Speak or type naturally</span>
+                <div class="mascot-state-row">
+                  <span class="mood-pill" id="mascotMoodPill">idle</span>
+                </div>
+              </div>
+            </div>
             <div class="glass-card stream-card">
               <div class="card-head">
                 <h2>Live Stream</h2>
@@ -128,9 +144,8 @@
               </div>
               <div class="log-list" id="logListMini">
                 <div class="empty-state">
-                  <div class="empty-orb">✦</div>
                   <p>Click <strong>Start Navi</strong> and speak or type naturally.</p>
-                  <span class="muted">Zero sign-in required · Powered by your local AI brain.</span>
+                  <span class="muted">Powered by NVIDIA Nemotron VL · DPAPI encrypted</span>
                 </div>
               </div>
             </div>

@@ -1,3 +1,5 @@
+import { inferMoodFromText, NaviMascot } from './mascot.js';
+
 interface LogEntry {
   id: number;
   ts: number;
@@ -63,6 +65,31 @@ const HELP_TEXT = [
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 const orb = $('orb');
+const btnThemeToggle = $<HTMLButtonElement>('btnThemeToggle');
+const mobileMascot = new NaviMascot(orb, { trackPointer: true });
+
+function applyTheme(theme: 'dark' | 'light'): void {
+  document.documentElement.dataset.theme = theme;
+  btnThemeToggle.textContent = theme === 'dark' ? '☀' : '☾';
+  try {
+    window.localStorage.setItem('navi-theme', theme);
+  } catch {}
+}
+
+const initialTheme: 'dark' | 'light' = (() => {
+  try {
+    const saved = window.localStorage.getItem('navi-theme');
+    if (saved === 'light' || saved === 'dark') return saved;
+  } catch {}
+  return window.matchMedia?.('(prefers-color-scheme: light)').matches ? 'light' : 'dark';
+})();
+applyTheme(initialTheme);
+
+btnThemeToggle.addEventListener('click', () => {
+  const next = document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark';
+  applyTheme(next);
+  mobileMascot.setMood('happy', 1400, state.sessionState === 'active' ? 'listening' : 'idle');
+});
 const connText = $('connText');
 const modeBadge = $('modeBadge');
 const stateBadge = $('stateBadge');
@@ -180,6 +207,11 @@ function renderLogs(logs: LogEntry[]): void {
 function appendLogRow(entry: LogEntry): void {
   const placeholder = logList.querySelector('.center');
   if (placeholder) placeholder.remove();
+  mobileMascot.setMood(
+    inferMoodFromText(`${entry.title} ${entry.detail ?? ''}`, entry.level),
+    entry.level === 'error' ? 2400 : 1600,
+    state.sessionState === 'active' ? 'listening' : 'idle',
+  );
 
   const row = document.createElement('div');
   row.className = `log-row ${entry.level}`;
@@ -246,7 +278,9 @@ function applyState(next: Partial<Snapshot>): void {
   state = { ...state, ...next };
   stateBadge.textContent = state.sessionState;
   stateBadge.className = `pill ${state.sessionState === 'active' ? 'active' : state.sessionState === 'connecting' ? 'warn' : ''}`;
-  orb.classList.toggle('active', state.sessionState === 'active' || state.sessionState === 'connecting');
+  if (state.sessionState === 'connecting') mobileMascot.setMood('thinking');
+  else if (state.sessionState === 'active') mobileMascot.setMood(state.muted ? 'muted' : 'listening');
+  else mobileMascot.setMood('idle');
 
   modeBadge.textContent = state.controlEnabled ? 'CTRL' : 'RO';
   modeBadge.className = `pill ${state.controlEnabled ? 'warn' : ''}`;
@@ -295,8 +329,7 @@ function runStandaloneCommand(rawText: string): void {
     const msg = "Yes, I'm listening! What can I do for you?";
     localLog('info', 'Navi', msg);
     speak(msg);
-    orb.classList.add('active');
-    window.setTimeout(() => orb.classList.remove('active'), 1200);
+    mobileMascot.setMood('happy', 1400, 'idle');
     return;
   }
 
@@ -311,8 +344,7 @@ function runStandaloneCommand(rawText: string): void {
   const lower = text.toLowerCase();
 
   localLog('info', `[You] ${text}`);
-  orb.classList.add('active');
-  window.setTimeout(() => orb.classList.remove('active'), 1200);
+  mobileMascot.setMood(inferMoodFromText(text), 1800, state.sessionState === 'active' ? 'listening' : 'idle');
 
   const reply = (msg: string, shouldSpeak = true) => {
     localLog('info', 'Navi', msg);

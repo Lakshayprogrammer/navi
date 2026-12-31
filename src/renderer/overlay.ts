@@ -1,11 +1,15 @@
 import type { CursorPayload, InkPayload, OverlayAnnotation, OverlayState } from './env.js';
+import { inferMoodFromText, NaviMascot } from './mascot.js';
 
 const canvas = document.getElementById('inkCanvas') as HTMLCanvasElement;
 const ctx = canvas.getContext('2d')!;
 const cursorEl = document.getElementById('virtualCursor') as HTMLDivElement;
 const pill = document.getElementById('pill') as HTMLDivElement;
+const overlayMascotEl = document.getElementById('overlayMascot') as HTMLDivElement;
 const pillText = document.getElementById('pillText') as HTMLSpanElement;
 const pillMode = document.getElementById('pillMode') as HTMLSpanElement;
+
+const overlayMascot = new NaviMascot(overlayMascotEl, { trackPointer: false });
 
 let clearLabelTimer: number | null = null;
 let fadeAnnotTimer: number | null = null;
@@ -164,26 +168,38 @@ function updateCursor(payload: CursorPayload): void {
 function updateState(state: OverlayState): void {
   pillMode.textContent = state.controlEnabled ? 'CTRL' : 'GUIDE';
   pillMode.classList.toggle('live', state.controlEnabled);
-  pill.classList.toggle('thinking', Boolean(state.label && /thinking|seeing/i.test(state.label)));
 
   if (state.label) {
+    const mood = inferMoodFromText(state.label);
+    pill.classList.toggle('thinking', mood === 'thinking' || mood === 'guiding');
+    pill.classList.toggle('acting', mood === 'acting');
+    overlayMascot.setMood(mood);
     pillText.textContent = state.label;
     if (clearLabelTimer !== null) window.clearTimeout(clearLabelTimer);
     clearLabelTimer = window.setTimeout(() => {
       pillText.textContent = state.muted ? 'Mic muted' : 'Listening';
-      pill.classList.remove('thinking');
+      pill.classList.remove('thinking', 'acting');
+      overlayMascot.setMood(state.muted ? 'muted' : 'listening');
     }, 6500);
   } else if (state.sessionState === 'connecting') {
     pillText.textContent = 'Connecting…';
+    pill.classList.add('thinking');
+    pill.classList.remove('acting');
+    overlayMascot.setMood('thinking');
   } else if (state.muted) {
     pillText.textContent = 'Mic muted';
+    pill.classList.remove('thinking', 'acting');
+    overlayMascot.setMood('muted');
   } else {
     pillText.textContent = 'Listening';
+    pill.classList.remove('thinking', 'acting');
+    overlayMascot.setMood('listening');
   }
 
   if (!state.visible) {
     ctx.clearRect(0, 0, window.innerWidth, window.innerHeight);
     cursorEl.hidden = true;
+    overlayMascot.setMood('idle');
   }
 }
 

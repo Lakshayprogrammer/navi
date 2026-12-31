@@ -1,4 +1,5 @@
 import { injectSkydiveSei } from './sei.js';
+import { inferMoodFromText, NaviMascot, type MascotMood } from './mascot.js';
 import type {
   BrainConfigInfo,
   BrainProvider,
@@ -46,6 +47,11 @@ const api = window.dots;
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 const headerOrb = $('headerOrb');
+const heroMascotEl = $('heroMascot');
+const mascotTitle = $('mascotTitle');
+const mascotSub = $('mascotSub');
+const mascotMoodPill = $('mascotMoodPill');
+const btnThemeToggle = $<HTMLButtonElement>('btnThemeToggle');
 const brainBadge = $('brainBadge');
 const phoneBadge = $('phoneBadge');
 const authBadge = $('authBadge');
@@ -120,6 +126,68 @@ let screenStream: MediaStream | null = null;
 let micStream: MediaStream | null = null;
 let micTrack: MediaStreamTrack | null = null;
 let muted = false;
+
+// Live morphing pearlescent mascots (rail + hero)
+const railMascot = new NaviMascot(headerOrb, { trackPointer: true });
+const heroMascot = new NaviMascot(heroMascotEl, { trackPointer: true });
+
+const MOOD_TITLES: Record<MascotMood, string> = {
+  idle: 'Navi Ready',
+  listening: 'Listening…',
+  thinking: 'Thinking…',
+  speaking: 'Speaking…',
+  acting: 'Executing…',
+  guiding: 'Seeing Screen…',
+  happy: 'Done!',
+  error: 'Oops — check log',
+  muted: 'Mic Muted',
+};
+
+function setMascotMood(mood: MascotMood, subtitle?: string, revertAfterMs?: number): void {
+  const baseMood: MascotMood =
+    muted && sessionState === 'active'
+      ? 'muted'
+      : sessionState === 'active'
+        ? 'listening'
+        : 'idle';
+  railMascot.setMood(mood, revertAfterMs, baseMood);
+  heroMascot.setMood(mood, revertAfterMs, baseMood);
+  mascotMoodPill.textContent = mood;
+  mascotTitle.textContent = MOOD_TITLES[mood];
+  if (subtitle) mascotSub.textContent = subtitle.slice(0, 68);
+  if (revertAfterMs) {
+    window.setTimeout(() => {
+      const cur = heroMascot.getMood();
+      mascotMoodPill.textContent = cur;
+      mascotTitle.textContent = MOOD_TITLES[cur];
+    }, revertAfterMs + 40);
+  }
+}
+
+// Seamless Light / Dark Liquid Glass theme toggle
+function applyTheme(theme: 'dark' | 'light'): void {
+  document.documentElement.dataset.theme = theme;
+  btnThemeToggle.textContent = theme === 'dark' ? '☀' : '☾';
+  btnThemeToggle.title = theme === 'dark' ? 'Switch to Light Liquid Glass' : 'Switch to Dark Liquid Glass';
+  try {
+    window.localStorage.setItem('navi-theme', theme);
+  } catch {}
+}
+
+const initialTheme: 'dark' | 'light' = (() => {
+  try {
+    const saved = window.localStorage.getItem('navi-theme');
+    if (saved === 'light' || saved === 'dark') return saved;
+  } catch {}
+  return window.matchMedia?.('(prefers-color-scheme: light)').matches ? 'light' : 'dark';
+})();
+applyTheme(initialTheme);
+
+btnThemeToggle.addEventListener('click', () => {
+  const next = document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark';
+  applyTheme(next);
+  setMascotMood('happy', next === 'light' ? 'Light Liquid Glass active' : 'Dark Liquid Glass active', 1600);
+});
 let frameSeq = 0;
 let lastFrameMetaAt = 0;
 let inputWindow = 1;
@@ -174,6 +242,9 @@ function appendLog(entry: LogEntry): void {
     }
     container.scrollTop = container.scrollHeight;
   });
+  const combined = `${entry.title} ${entry.detail ?? ''}`;
+  const inferred = inferMoodFromText(combined, entry.level);
+  setMascotMood(inferred, entry.title, inferred === 'error' ? 2800 : 2200);
 }
 
 function setState(next: SessionState): void {
@@ -190,7 +261,10 @@ function setState(next: SessionState): void {
   };
   statePill.textContent = labelMap[next];
   statePill.className = `state-pill ${next}`;
-  headerOrb.classList.toggle('active', next === 'connecting' || next === 'active');
+  if (next === 'connecting' || next === 'signing_in') setMascotMood('thinking', labelMap[next]);
+  else if (next === 'active') setMascotMood(muted ? 'muted' : 'listening', muted ? 'Mic muted' : 'Say "Hey Navi" or type');
+  else if (next === 'error') setMascotMood('error', 'Something went wrong', 3000);
+  else setMascotMood('idle', 'Move cursor · Speak or type naturally');
 
   const running = next === 'connecting' || next === 'active';
   btnStart.hidden = running;
@@ -204,6 +278,9 @@ function updateMuteUi(): void {
   api.setMuted(muted);
   btnMute.textContent = muted ? 'Muted' : 'Mic ON';
   if (micTrack) micTrack.enabled = !muted;
+  if (sessionState === 'active') {
+    setMascotMood(muted ? 'muted' : 'listening', muted ? 'Mic muted' : 'Listening for commands');
+  }
 }
 
 function updateControlUi(enabled: boolean): void {
@@ -766,9 +843,11 @@ api.onSetMuted((nextMuted) => {
   muted = nextMuted;
   updateMuteUi();
 });
-api.onVoiceStatus(({ status }) => {
+api.onVoiceStatus(({ status, detail }) => {
   if (currentMode === 'local' && sessionState === 'active') {
-    headerOrb.classList.toggle('active', status === 'listening' || sessionState === 'active');
+    if (status === 'listening') setMascotMood('listening', detail || 'Listening for voice…');
+    else if (status === 'error') setMascotMood('error', detail || 'Voice error', 2800);
+    else setMascotMood(muted ? 'muted' : 'idle');
   }
 });
 api.onDevicesChanged(renderDevices);

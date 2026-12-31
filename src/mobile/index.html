@@ -11,16 +11,22 @@
   <title>Navi — Mobile Assistant</title>
 </head>
 <body>
+  <div class="ambient-bg" aria-hidden="true">
+    <span class="blob b1"></span>
+    <span class="blob b2"></span>
+    <span class="blob b3"></span>
+  </div>
   <div class="wrap">
     <header class="header">
       <div class="brand">
-        <span class="orb" id="orb" aria-hidden="true"><i></i><i></i><i></i></span>
+        <div class="mascot-slot" id="orb"></div>
         <div>
           <h1>Navi</h1>
           <p id="connText">Mobile Assistant Ready</p>
         </div>
       </div>
       <div class="badges">
+        <button class="btn ghost small theme-btn" id="btnThemeToggle" title="Switch Light / Dark Liquid Glass">☀</button>
         <span class="pill" id="modeBadge">MOBILE</span>
         <span class="pill active" id="stateBadge">Ready</span>
       </div>
