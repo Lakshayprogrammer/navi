@@ -4,5 +4,7 @@ dist/
 account.bin
 navi-notes.json
 navi-skills.json
+navi-brain.json
+navi-brain.bin
 .env
 .env.*

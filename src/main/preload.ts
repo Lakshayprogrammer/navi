@@ -1,6 +1,9 @@
 import { contextBridge, ipcRenderer } from 'electron';
 import type {
   AuthStatus,
+  BrainConfigInfo,
+  BrainSavePayload,
+  BrainTestResult,
   ConnectedDevice,
   CursorPayload,
   DisplaySourceInfo,
@@ -39,6 +42,12 @@ const naviApi = {
   stopHub: (): Promise<PhoneHubStatus> => ipcRenderer.invoke('hub:stop'),
   rotateHubPairing: (): Promise<PhoneHubStatus> => ipcRenderer.invoke('hub:rotate'),
   pushPreview: (dataUrl: string): void => ipcRenderer.send('hub:preview', dataUrl),
+
+  // Navi Brain (AI provider config & test)
+  getBrain: (): Promise<BrainConfigInfo> => ipcRenderer.invoke('brain:get'),
+  saveBrain: (payload: BrainSavePayload): Promise<BrainConfigInfo> => ipcRenderer.invoke('brain:save', payload),
+  testBrain: (): Promise<BrainTestResult> => ipcRenderer.invoke('brain:test'),
+  clearBrainMemory: (): Promise<void> => ipcRenderer.invoke('brain:clearMemory'),
 
   // Train Navi (custom tasks)
   listSkills: (): Promise<NaviSkillInfo[]> => ipcRenderer.invoke('skills:list'),

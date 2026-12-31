@@ -74,6 +74,32 @@ export interface SignalingAnswer {
   sdp: string;
 }
 
+export type BrainProvider = 'ollama' | 'gemini' | 'groq' | 'openrouter' | 'openai' | 'custom';
+
+export interface BrainConfigInfo {
+  enabled: boolean;
+  provider: BrainProvider;
+  baseUrl: string;
+  model: string;
+  hasApiKey: boolean;
+}
+
+export interface BrainSavePayload {
+  enabled: boolean;
+  provider: BrainProvider;
+  baseUrl: string;
+  model: string;
+  apiKey?: string;
+  clearApiKey?: boolean;
+}
+
+export interface BrainTestResult {
+  ok: boolean;
+  message: string;
+  model?: string;
+  latencyMs?: number;
+}
+
 export interface NaviSkillInfo {
   id: string;
   trigger: string;
@@ -113,6 +139,10 @@ export interface NaviApi {
   stopHub: () => Promise<PhoneHubStatus>;
   rotateHubPairing: () => Promise<PhoneHubStatus>;
   pushPreview: (dataUrl: string) => void;
+  getBrain: () => Promise<BrainConfigInfo>;
+  saveBrain: (payload: BrainSavePayload) => Promise<BrainConfigInfo>;
+  testBrain: () => Promise<BrainTestResult>;
+  clearBrainMemory: () => Promise<void>;
   listSkills: () => Promise<NaviSkillInfo[]>;
   saveSkill: (payload: { trigger: string; steps: string[]; description?: string }) => Promise<NaviSkillInfo>;
   deleteSkill: (id: string) => Promise<boolean>;

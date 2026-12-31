@@ -6,11 +6,13 @@ import {
   desktopCapturer,
   globalShortcut,
   ipcMain,
+  safeStorage,
   screen,
   shell,
   type Display,
 } from 'electron';
 import { AuthManager } from './auth';
+import { NaviBrain } from './brain';
 import { DesktopAdapter } from './desktopAdapter';
 import { LocalAssistant } from './localAssistant';
 import { NaviHub } from './naviHub';
@@ -18,6 +20,7 @@ import { postSkydiveOffer, SignalingError } from './signaling';
 import { SkillStore } from './skillStore';
 import { WindowsVoiceEngine } from './voiceEngine';
 import type {
+  BrainSavePayload,
   CursorPayload,
   DisplaySourceInfo,
   FrameMeta,
@@ -59,6 +62,7 @@ let protocolHostCtorPromise: Promise<ProtocolHostCtor> | null = null;
 let authManager: AuthManager;
 let desktopAdapter: DesktopAdapter;
 let skillStore: SkillStore;
+let naviBrain: NaviBrain;
 let localAssistant: LocalAssistant;
 let voiceEngine: WindowsVoiceEngine;
 let naviHub: NaviHub;
@@ -376,6 +380,26 @@ function registerIpc(): void {
   });
   ipcMain.handle('mode:get', () => assistantMode);
 
+  // Navi Brain (AI provider config, encrypted API key, test, memory reset)
+  ipcMain.handle('brain:get', () => naviBrain.getConfig());
+  ipcMain.handle('brain:save', (_event, payload: BrainSavePayload) => {
+    const saved = naviBrain.saveConfig(payload);
+    emitLog(
+      'info',
+      saved.enabled ? `Navi Brain set to ${saved.provider} (${saved.model})` : 'Navi Brain disabled',
+    );
+    return saved;
+  });
+  ipcMain.handle('brain:test', async () => {
+    const res = await naviBrain.testConnection();
+    emitLog(res.ok ? 'info' : 'warn', res.ok ? 'Navi Brain connected' : 'Navi Brain test failed', res.message);
+    return res;
+  });
+  ipcMain.handle('brain:clearMemory', () => {
+    naviBrain.clearMemory();
+    emitLog('info', 'Navi Brain conversation memory cleared');
+  });
+
   // Train Navi (custom multi-step tasks)
   ipcMain.handle('skills:list', () => skillStore.list());
   ipcMain.handle(
@@ -588,6 +612,11 @@ app.whenReady().then(() => {
   });
 
   skillStore = new SkillStore(path.join(app.getPath('userData'), 'navi-skills.json'));
+  naviBrain = new NaviBrain(app.getPath('userData'), {
+    isAvailable: () => safeStorage.isEncryptionAvailable(),
+    encrypt: (plain) => safeStorage.encryptString(plain),
+    decrypt: (data) => safeStorage.decryptString(data),
+  });
 
   voiceEngine = new WindowsVoiceEngine({
     onStatus: (status, detail) => {
@@ -607,6 +636,7 @@ app.whenReady().then(() => {
   localAssistant = new LocalAssistant({
     notesPath: path.join(app.getPath('userData'), 'navi-notes.json'),
     skillStore,
+    brain: naviBrain,
     openExternal: (url) => shell.openExternal(url),
     openPath: (targetPath) => shell.openPath(targetPath),
     refreshPreview: refreshDesktopPreview,

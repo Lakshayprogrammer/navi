@@ -2,12 +2,14 @@ import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { NaviBrain } from './brain';
 import { SkillStore } from './skillStore';
 import type { LogLevel } from './types';
 
 export interface LocalAssistantDeps {
   notesPath: string;
   skillStore?: SkillStore;
+  brain?: NaviBrain;
   userHome?: string;
   ollamaUrl?: string;
   resolveYouTubeVideo?: (query: string) => Promise<string | null>;
@@ -407,6 +409,11 @@ export class LocalAssistant {
       return this.respond(`Notes (${notes.length})`, body, 'info', notes.length === 0);
     }
 
+    if (lower === 'clear memory' || lower === 'reset memory' || lower === 'forget chat') {
+      this.deps.brain?.clearMemory();
+      return this.respond('Navi Brain', 'Conversation memory cleared.');
+    }
+
     if (lower === 'clear notes') {
       this.writeNotes([]);
       return this.respond('Navi', 'Cleared all saved notes.');
@@ -573,15 +580,38 @@ export class LocalAssistant {
       return { ok, message: ok ? 'Scrolled' : 'Scroll failed' };
     }
 
-    // Optional local AI via Ollama (100% offline, zero sign-in)
-    const aiReply = await this.tryOllama(text);
-    if (aiReply) {
-      return this.respond('Navi AI', aiReply, 'info', true);
+    // Navi Brain (supports Ollama local, Gemini, Groq, OpenRouter, OpenAI, or Custom)
+    if (this.deps.brain && depth === 0) {
+      try {
+        const brainRes = await this.deps.brain.think(text, this.deps.skillStore?.triggers() ?? []);
+        if (brainRes) {
+          if (brainRes.reply) {
+            this.respond(`Navi Brain (${brainRes.modelUsed})`, brainRes.reply, 'info', true);
+          }
+          for (const action of brainRes.actions) {
+            this.deps.onLog('info', 'Brain action', action);
+            await this.run(action, source, depth + 1);
+            await new Promise((r) => setTimeout(r, 250));
+          }
+          return {
+            ok: true,
+            message: brainRes.reply || `Ran ${brainRes.actions.length} action(s)`,
+          };
+        }
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err);
+        return this.respond('Navi Brain error', msg, 'warn', false);
+      }
+    } else if (!this.deps.brain && depth === 0) {
+      const aiReply = await this.tryOllama(text);
+      if (aiReply) {
+        return this.respond('Navi AI', aiReply, 'info', true);
+      }
     }
 
     return this.respond(
       'Navi',
-      `I heard "${text}". Say "help" for actions like play, scroll down, new tab, or copy.`,
+      `I heard "${text}". Connect a Brain (Ollama / Gemini / Groq / OpenAI) in the Navi Brain panel for full AI answers & smart actions.`,
       'info',
       true,
     );

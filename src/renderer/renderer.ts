@@ -1,5 +1,7 @@
 import { injectSkydiveSei } from './sei.js';
 import type {
+  BrainConfigInfo,
+  BrainProvider,
   ConnectedDevice,
   DisplaySourceInfo,
   LogEntry,
@@ -7,6 +9,15 @@ import type {
   PhoneHubStatus,
   SessionState,
 } from './env.js';
+
+const BRAIN_PRESETS: Record<BrainProvider, { baseUrl: string; model: string }> = {
+  ollama: { baseUrl: 'http://127.0.0.1:11434', model: 'auto' },
+  gemini: { baseUrl: 'https://generativelanguage.googleapis.com/v1beta/openai', model: 'gemini-2.0-flash' },
+  groq: { baseUrl: 'https://api.groq.com/openai/v1', model: 'llama-3.3-70b-versatile' },
+  openrouter: { baseUrl: 'https://openrouter.ai/api/v1', model: 'meta-llama/llama-3.3-70b-instruct:free' },
+  openai: { baseUrl: 'https://api.openai.com/v1', model: 'gpt-4o-mini' },
+  custom: { baseUrl: 'http://127.0.0.1:1234/v1', model: 'local-model' },
+};
 
 interface EncodedVideoChunkLike {
   data: ArrayBuffer;
@@ -24,6 +35,7 @@ const api = window.dots;
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 const headerOrb = $('headerOrb');
+const brainBadge = $('brainBadge');
 const phoneBadge = $('phoneBadge');
 const authBadge = $('authBadge');
 const btnSignIn = $<HTMLButtonElement>('btnSignIn');
@@ -58,6 +70,15 @@ const btnCopyUrl = $<HTMLButtonElement>('btnCopyUrl');
 const btnCopyPin = $<HTMLButtonElement>('btnCopyPin');
 const btnCopyTunnel = $<HTMLButtonElement>('btnCopyTunnel');
 const skillCount = $('skillCount');
+const chkBrainEnabled = $<HTMLInputElement>('chkBrainEnabled');
+const brainProvider = $<HTMLSelectElement>('brainProvider');
+const brainModel = $<HTMLInputElement>('brainModel');
+const brainBaseUrl = $<HTMLInputElement>('brainBaseUrl');
+const brainApiKey = $<HTMLInputElement>('brainApiKey');
+const btnSaveBrain = $<HTMLButtonElement>('btnSaveBrain');
+const btnTestBrain = $<HTMLButtonElement>('btnTestBrain');
+const btnClearMemory = $<HTMLButtonElement>('btnClearMemory');
+const brainStatus = $('brainStatus');
 const skillTrigger = $<HTMLInputElement>('skillTrigger');
 const skillSteps = $<HTMLTextAreaElement>('skillSteps');
 const btnSaveSkill = $<HTMLButtonElement>('btnSaveSkill');
@@ -630,11 +651,74 @@ async function copyText(text: string, label: string): Promise<void> {
   }
 }
 
+function applyBrainUi(cfg: BrainConfigInfo): void {
+  chkBrainEnabled.checked = cfg.enabled;
+  brainProvider.value = cfg.provider;
+  brainModel.value = cfg.model;
+  brainBaseUrl.value = cfg.baseUrl;
+  brainApiKey.value = '';
+  brainApiKey.placeholder = cfg.hasApiKey
+    ? 'API key saved (encrypted) — paste to replace'
+    : cfg.provider === 'ollama'
+      ? 'Not needed for local Ollama'
+      : 'Paste API key (stored encrypted)';
+  brainBadge.textContent = cfg.enabled ? `Brain: ${cfg.provider}` : 'Brain: Off';
+  brainBadge.className = cfg.enabled ? 'badge ok' : 'badge';
+}
+
 btnCopyUrl.addEventListener('click', () => void copyText(hubUrl.textContent ?? '', 'Hub URL'));
 btnCopyPin.addEventListener('click', () => void copyText(hubPin.textContent ?? '', 'Pairing PIN'));
 btnCopyTunnel.addEventListener('click', () =>
   void copyText('cloudflared tunnel --url http://localhost:3780', 'tunnel command'),
 );
+
+brainProvider.addEventListener('change', () => {
+  const p = brainProvider.value as BrainProvider;
+  const preset = BRAIN_PRESETS[p];
+  if (preset) {
+    brainBaseUrl.value = preset.baseUrl;
+    brainModel.value = preset.model;
+  }
+});
+
+btnSaveBrain.addEventListener('click', async () => {
+  try {
+    const saved = await api.saveBrain({
+      enabled: chkBrainEnabled.checked,
+      provider: brainProvider.value as BrainProvider,
+      baseUrl: brainBaseUrl.value.trim(),
+      model: brainModel.value.trim(),
+      apiKey: brainApiKey.value.trim() || undefined,
+    });
+    applyBrainUi(saved);
+    brainStatus.textContent = 'Saved';
+  } catch (err) {
+    brainStatus.textContent = err instanceof Error ? err.message : String(err);
+  }
+});
+
+btnTestBrain.addEventListener('click', async () => {
+  brainStatus.textContent = 'Testing…';
+  try {
+    await api.saveBrain({
+      enabled: chkBrainEnabled.checked,
+      provider: brainProvider.value as BrainProvider,
+      baseUrl: brainBaseUrl.value.trim(),
+      model: brainModel.value.trim(),
+      apiKey: brainApiKey.value.trim() || undefined,
+    });
+    const res = await api.testBrain();
+    brainStatus.textContent = res.ok ? `OK (${res.latencyMs ?? 0}ms)` : 'Failed — check log';
+    applyBrainUi(await api.getBrain());
+  } catch (err) {
+    brainStatus.textContent = err instanceof Error ? err.message : String(err);
+  }
+});
+
+btnClearMemory.addEventListener('click', async () => {
+  await api.clearBrainMemory();
+  brainStatus.textContent = 'Memory cleared';
+});
 
 btnSaveSkill.addEventListener('click', async () => {
   const trigger = skillTrigger.value.trim();
@@ -717,6 +801,7 @@ void (async () => {
   await refreshSources();
   updateControlUi(await api.getControlEnabled());
   updateHubUi(await api.getHubStatus());
+  applyBrainUi(await api.getBrain());
   renderSkills(await api.listSkills());
   setState('idle');
 })();

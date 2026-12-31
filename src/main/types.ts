@@ -124,3 +124,29 @@ export interface RemoteCommandPayload {
   action?: RemoteAction;
 }
 
+export type BrainProvider = 'ollama' | 'gemini' | 'groq' | 'openrouter' | 'openai' | 'custom';
+
+export interface BrainConfigInfo {
+  enabled: boolean;
+  provider: BrainProvider;
+  baseUrl: string;
+  model: string;
+  hasApiKey: boolean;
+}
+
+export interface BrainSavePayload {
+  enabled: boolean;
+  provider: BrainProvider;
+  baseUrl: string;
+  model: string;
+  apiKey?: string;
+  clearApiKey?: boolean;
+}
+
+export interface BrainTestResult {
+  ok: boolean;
+  message: string;
+  model?: string;
+  latencyMs?: number;
+}
+

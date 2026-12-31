@@ -19,6 +19,7 @@
         </div>
       </div>
       <div class="auth-bar">
+        <span class="badge" id="brainBadge">Brain: Ollama</span>
         <span class="badge" id="phoneBadge">Phone off</span>
         <span class="badge ok" id="authBadge">No sign-in needed</span>
         <button class="btn ghost" id="btnSwitchAccount" hidden>Switch</button>
@@ -119,6 +120,35 @@
               <div class="device-list" id="hubDevices"></div>
               <p class="hub-tip">Use <strong>http://</strong> on same Wi-Fi, or run the copied <code>cloudflared</code> command and paste the <strong>https://</strong> URL into your Vercel mobile app.</p>
             </div>
+          </div>
+        </div>
+
+        <div class="subpanel skills-panel">
+          <div class="section-head">
+            <h2>Navi Brain (AI)</h2>
+            <label class="toggle small-toggle">
+              <input type="checkbox" id="chkBrainEnabled" checked />
+              <span>Enabled</span>
+            </label>
+          </div>
+          <div class="brain-grid">
+            <select id="brainProvider">
+              <option value="ollama">Ollama (Local / Free)</option>
+              <option value="gemini">Google Gemini (Free key)</option>
+              <option value="groq">Groq (Fast / Free key)</option>
+              <option value="openrouter">OpenRouter</option>
+              <option value="openai">OpenAI</option>
+              <option value="custom">Custom OpenAI-Compatible</option>
+            </select>
+            <input id="brainModel" type="text" placeholder="Model (e.g. auto, gemini-2.0-flash)" />
+            <input id="brainBaseUrl" type="url" placeholder="Base URL" />
+            <input id="brainApiKey" type="password" placeholder="API Key (stored encrypted, not needed for Ollama)" autocomplete="off" />
+          </div>
+          <div class="row-tight">
+            <button class="btn primary small" id="btnSaveBrain">Save Brain</button>
+            <button class="btn ghost small" id="btnTestBrain">Test Brain</button>
+            <button class="btn ghost small" id="btnClearMemory">Clear Memory</button>
+            <span class="muted" id="brainStatus"></span>
           </div>
         </div>
 

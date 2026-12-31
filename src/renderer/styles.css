@@ -332,6 +332,28 @@ code {
   flex-shrink: 0;
 }
 
+.brain-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px;
+}
+
+.brain-grid input,
+.brain-grid select {
+  background: var(--panel-2);
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 6px 10px;
+  font: inherit;
+  font-size: 12px;
+}
+
+.small-toggle {
+  font-size: 12px;
+  gap: 5px;
+}
+
 .panel {
   background: var(--panel);
   border: 1px solid var(--border);
