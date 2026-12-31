@@ -108,7 +108,7 @@ export interface TunnelStatusInfo {
   installed: boolean;
 }
 
-export type BrainProvider = 'omniroute' | 'ollama' | 'gemini' | 'groq' | 'openrouter' | 'openai' | 'custom';
+export type BrainProvider = 'nvidia' | 'omniroute' | 'ollama' | 'gemini' | 'groq' | 'openrouter' | 'openai' | 'custom';
 
 export interface BrainConfigInfo {
   enabled: boolean;

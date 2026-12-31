@@ -8,13 +8,70 @@ import { NaviBrain, parseBrainResponse, PROVIDER_PRESETS } from '../main/brain';
 import { LocalAssistant } from '../main/localAssistant';
 import type { OverlayAnnotation } from '../main/types';
 
-test('PROVIDER_PRESETS exposes free 2026 vision models including OmniRoute', () => {
+test('PROVIDER_PRESETS exposes free 2026 vision models including NVIDIA NIM and OmniRoute', () => {
+  assert.equal(PROVIDER_PRESETS.nvidia.baseUrl, 'https://integrate.api.nvidia.com/v1');
+  assert.equal(PROVIDER_PRESETS.nvidia.needsKey, true);
+  assert.equal(PROVIDER_PRESETS.nvidia.supportsVision, true);
   assert.equal(PROVIDER_PRESETS.omniroute.baseUrl, 'http://127.0.0.1:20128/v1');
   assert.equal(PROVIDER_PRESETS.omniroute.needsKey, false);
   assert.equal(PROVIDER_PRESETS.gemini.defaultModel, 'gemini-2.5-flash');
   assert.equal(PROVIDER_PRESETS.gemini.supportsVision, true);
   assert.equal(PROVIDER_PRESETS.openrouter.defaultModel, 'openrouter/free');
   assert.equal(PROVIDER_PRESETS.ollama.needsKey, false);
+});
+
+test('NaviBrain retries OpenAI-compatible image request as text-only on HTTP 503', async () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'navi-oai-retry-'));
+  let calls = 0;
+  let sawImageFirst = false;
+  let sawImageSecond = false;
+
+  const mock = http.createServer((req, res) => {
+    const chunks: Buffer[] = [];
+    req.on('data', (c: Buffer) => chunks.push(c));
+    req.on('end', () => {
+      calls += 1;
+      const body = JSON.parse(Buffer.concat(chunks).toString('utf8')) as {
+        messages: Array<{ content: string | Array<{ type: string }> }>;
+      };
+      const hasImg = body.messages.some(
+        (m) => Array.isArray(m.content) && m.content.some((p) => p.type === 'image_url'),
+      );
+      if (calls === 1) {
+        sawImageFirst = hasImg;
+        res.writeHead(503, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ error: { message: 'content safety screening is temporarily unavailable' } }));
+        return;
+      }
+      sawImageSecond = hasImg;
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ choices: [{ message: { content: '{"reply":"Online fallback OK","actions":[]}' } }] }));
+    });
+  });
+
+  await new Promise<void>((resolve) => mock.listen(0, '127.0.0.1', resolve));
+  const port = (mock.address() as { port: number }).port;
+
+  try {
+    const brain = new NaviBrain(tmpDir);
+    brain.saveConfig({
+      enabled: true,
+      provider: 'custom',
+      baseUrl: `http://127.0.0.1:${port}/v1`,
+      model: 'mock-vl',
+      visionEnabled: true,
+    });
+    const result = await brain.think('Describe my screen', {
+      imageDataUrl: 'data:image/png;base64,iVBORw0KGgo=',
+    });
+    assert.equal(calls, 2);
+    assert.equal(sawImageFirst, true);
+    assert.equal(sawImageSecond, false);
+    assert.equal(result?.reply, 'Online fallback OK');
+  } finally {
+    mock.close();
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
 });
 
 test('NaviBrain retries Ollama without image when text-only model returns HTTP 400', async () => {

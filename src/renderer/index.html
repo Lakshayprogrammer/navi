@@ -149,21 +149,21 @@
         </div>
 
         <div class="preset-cards" id="brainPresetCards">
+          <button type="button" class="pcard active" data-provider="nvidia">
+            <div class="pcard-top"><strong>NVIDIA NIM (Online)</strong><span class="tag vision">FAST + VISION</span></div>
+            <p><code>nemotron-3.5-super-vl-120b-a12b</code> (~1.3s). Uses your encrypted <code>nvapi-...</code> key.</p>
+          </button>
           <button type="button" class="pcard" data-provider="omniroute">
             <div class="pcard-top"><strong>OmniRoute (Local Gateway)</strong><span class="tag free">MULTI-PROVIDER</span></div>
             <p>Unified router at <code>127.0.0.1:20128/v1</code>. Connect free providers once in <code>localhost:20128</code> dashboard.</p>
           </button>
-          <button type="button" class="pcard active" data-provider="ollama">
+          <button type="button" class="pcard" data-provider="ollama">
             <div class="pcard-top"><strong>Ollama (Offline Local)</strong><span class="tag fast">READY NOW</span></div>
             <p>Runs locally on your PC. <code>qwen2.5:1.5b</code> installed &amp; verified (vision: <code>qwen3.5:4b</code> / <code>gemma4:e4b</code>).</p>
           </button>
           <button type="button" class="pcard" data-provider="gemini">
             <div class="pcard-top"><strong>Gemini 2.5 Flash</strong><span class="tag vision">FREE + VISION</span></div>
             <p>Google AI Studio free tier with sharp screenshot understanding, annotations, and fast JSON actions.</p>
-          </button>
-          <button type="button" class="pcard" data-provider="openrouter">
-            <div class="pcard-top"><strong>OpenRouter Free</strong><span class="tag free">NO CARD</span></div>
-            <p>Smart router <code>openrouter/free</code> picks available free models automatically (20 req/min).</p>
           </button>
         </div>
 
@@ -172,6 +172,7 @@
             <label class="field">
               <span>Provider</span>
               <select id="brainProvider">
+                <option value="nvidia">NVIDIA NIM (Online · Nemotron VL)</option>
                 <option value="omniroute">OmniRoute (Local Gateway · Multi-Provider)</option>
                 <option value="ollama">Ollama (Local / 100% Free)</option>
                 <option value="gemini">Google Gemini 2.5 Flash (Free + Vision)</option>

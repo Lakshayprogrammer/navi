@@ -12,6 +12,11 @@ import type {
 } from './env.js';
 
 const BRAIN_PRESETS: Record<BrainProvider, { baseUrl: string; model: string; vision: boolean }> = {
+  nvidia: {
+    baseUrl: 'https://integrate.api.nvidia.com/v1',
+    model: 'nvidia/nemotron-3.5-super-vl-120b-a12b',
+    vision: true,
+  },
   omniroute: { baseUrl: 'http://127.0.0.1:20128/v1', model: 'auto', vision: true },
   ollama: { baseUrl: 'http://127.0.0.1:11434', model: 'auto', vision: false },
   gemini: {

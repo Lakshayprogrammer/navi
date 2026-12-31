@@ -124,7 +124,7 @@ export interface RemoteCommandPayload {
   action?: RemoteAction;
 }
 
-export type BrainProvider = 'omniroute' | 'ollama' | 'gemini' | 'groq' | 'openrouter' | 'openai' | 'custom';
+export type BrainProvider = 'nvidia' | 'omniroute' | 'ollama' | 'gemini' | 'groq' | 'openrouter' | 'openai' | 'custom';
 
 export interface BrainConfigInfo {
   enabled: boolean;

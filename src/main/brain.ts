@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 
-export type BrainProvider = 'omniroute' | 'ollama' | 'gemini' | 'groq' | 'openrouter' | 'openai' | 'custom';
+export type BrainProvider = 'nvidia' | 'omniroute' | 'ollama' | 'gemini' | 'groq' | 'openrouter' | 'openai' | 'custom';
 
 export interface BrainConfig {
   enabled: boolean;
@@ -49,6 +49,13 @@ export const PROVIDER_PRESETS: Record<
   BrainProvider,
   { label: string; baseUrl: string; defaultModel: string; needsKey: boolean; supportsVision: boolean }
 > = {
+  nvidia: {
+    label: 'NVIDIA NIM (Online · Nemotron VL)',
+    baseUrl: 'https://integrate.api.nvidia.com/v1',
+    defaultModel: 'nvidia/nemotron-3.5-super-vl-120b-a12b',
+    needsKey: true,
+    supportsVision: true,
+  },
   omniroute: {
     label: 'OmniRoute (Local Gateway · Multi-Provider)',
     baseUrl: 'http://127.0.0.1:20128/v1',
@@ -434,7 +441,10 @@ export class NaviBrain {
     return text ? { text, model } : null;
   }
 
-  private async callOpenAiCompatible(messages: OutMessage[]): Promise<{ text: string; model: string } | null> {
+  private async callOpenAiCompatible(
+    messages: OutMessage[],
+    allowImageFallback = true,
+  ): Promise<{ text: string; model: string } | null> {
     const preset = PROVIDER_PRESETS[this.config.provider];
     if (preset.needsKey && !this.memoryApiKey) {
       throw new Error(`API key required for ${preset.label}. Open Brain settings and paste your key.`);
@@ -447,6 +457,10 @@ export class NaviBrain {
       headers.Authorization = `Bearer ${this.memoryApiKey}`;
     }
 
+    const hasImage = messages.some(
+      (m) => Array.isArray(m.content) && m.content.some((part) => part.type === 'image_url'),
+    );
+
     const endpoint = `${this.config.baseUrl}/chat/completions`;
     const res = await fetch(endpoint, {
       method: 'POST',
@@ -456,12 +470,24 @@ export class NaviBrain {
         messages,
         stream: false,
         temperature: 0.3,
-        max_tokens: 400,
+        max_tokens: 800,
       }),
       signal: AbortSignal.timeout(35_000),
     });
 
     if (!res.ok) {
+      // Automatic fallback: if image input fails (400/422 unsupported or transient 503 vision screener error), retry as text-only!
+      if (allowImageFallback && hasImage && (res.status === 400 || res.status === 422 || res.status === 503)) {
+        const stripped: OutMessage[] = messages.map((m) => {
+          if (m.role !== 'user' || !Array.isArray(m.content)) return m;
+          const textOnly = m.content
+            .filter((part): part is { type: 'text'; text: string } => part.type === 'text')
+            .map((part) => part.text)
+            .join('\n');
+          return { role: 'user', content: textOnly };
+        });
+        return this.callOpenAiCompatible(stripped, false);
+      }
       let detail = '';
       try {
         const body = (await res.json()) as { error?: { message?: string } };
