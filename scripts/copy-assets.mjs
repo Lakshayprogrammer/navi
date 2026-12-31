@@ -20,5 +20,9 @@ function copyDir(src, dest, extensions) {
 copyDir(path.join(root, 'src', 'protocol'), path.join(root, 'dist', 'protocol'), ['.mjs', '.json']);
 copyDir(path.join(root, 'src', 'renderer'), path.join(root, 'dist', 'renderer'), ['.html', '.css']);
 copyDir(path.join(root, 'src', 'mobile'), path.join(root, 'dist', 'mobile'), ['.html', '.css', '.json', '.js', '.svg']);
+fs.copyFileSync(
+  path.join(root, 'node_modules', 'jsqr', 'dist', 'jsQR.js'),
+  path.join(root, 'dist', 'mobile', 'jsQR.js'),
+);
 
 console.log('Copied protocol, renderer, and mobile PWA assets into dist/.');

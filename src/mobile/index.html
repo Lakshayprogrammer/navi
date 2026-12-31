@@ -54,6 +54,7 @@
           <div class="head-actions">
             <button class="btn primary small" id="btnInstallApp" hidden>Install App</button>
             <button class="btn ghost small" id="btnToggleSpeak" title="Toggle voice replies">Voice: ON</button>
+            <button class="btn primary small" id="btnShowScan">Scan QR</button>
             <button class="btn ghost small" id="btnShowPair">Pair PC</button>
             <button class="btn ghost small" id="btnUnpair" hidden>Disconnect PC</button>
           </div>
@@ -64,6 +65,28 @@
           <button class="btn primary" id="btnSend">Send</button>
         </div>
         <div class="chips" id="presetChips"></div>
+      </section>
+
+      <!-- Direct Camera QR Scanner -->
+      <section class="card" id="scanCard" hidden>
+        <div class="row-head">
+          <h2>Scan Desktop QR Code</h2>
+          <button class="btn ghost small" id="btnCloseScan">Close</button>
+        </div>
+        <div class="scanner-box">
+          <video id="scanVideo" playsinline muted></video>
+          <div class="scan-frame" aria-hidden="true"></div>
+        </div>
+        <canvas id="scanCanvas" hidden></canvas>
+        <p class="muted" id="scanHint">Point your camera at the QR code shown on Navi Desktop.</p>
+        <div class="row-head">
+          <label class="btn ghost small file-btn">
+            Scan from Photo
+            <input id="scanFileInput" type="file" accept="image/*" capture="environment" hidden />
+          </label>
+          <button class="btn ghost small" id="btnSwitchToPin">Use PIN instead</button>
+        </div>
+        <p class="error" id="scanError" hidden></p>
       </section>
 
       <!-- Collapsible PC Pairing panel -->
@@ -92,6 +115,7 @@
       </section>
     </main>
   </div>
+  <script src="/jsQR.js"></script>
   <script type="module" src="/app.js"></script>
 </body>
 </html>

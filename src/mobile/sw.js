@@ -1,5 +1,5 @@
-const CACHE_NAME = 'navi-phone-v1';
-const SHELL = ['/', '/styles.css', '/app.js', '/manifest.json', '/icon.svg'];
+const CACHE_NAME = 'navi-phone-v2';
+const SHELL = ['/', '/styles.css', '/app.js', '/jsQR.js', '/manifest.json', '/icon.svg'];
 
 self.addEventListener('install', (event) => {
   event.waitUntil(

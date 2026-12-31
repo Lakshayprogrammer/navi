@@ -13,5 +13,9 @@ for (const entry of fs.readdirSync(src, { withFileTypes: true })) {
     fs.copyFileSync(path.join(src, entry.name), path.join(dest, entry.name));
   }
 }
+fs.copyFileSync(
+  path.join(root, 'node_modules', 'jsqr', 'dist', 'jsQR.js'),
+  path.join(dest, 'jsQR.js'),
+);
 
 console.log('Copied mobile PWA assets into dist/mobile/.');

@@ -9,6 +9,7 @@ if (!xml.includes('android.permission.RECORD_AUDIO')) {
     /<uses-permission android:name="android\.permission\.INTERNET"\s*\/>/,
     [
       '<uses-permission android:name="android.permission.INTERNET" />',
+      '    <uses-permission android:name="android.permission.CAMERA" />',
       '    <uses-permission android:name="android.permission.RECORD_AUDIO" />',
       '    <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />',
     ].join('\n'),
