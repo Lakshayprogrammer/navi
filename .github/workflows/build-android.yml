@@ -1,0 +1,58 @@
+name: Build Navi Android APK
+
+on:
+  push:
+    branches: [ main ]
+    paths:
+      - 'src/mobile/**'
+      - 'mobile-app/**'
+      - 'tsconfig.mobile.json'
+      - 'scripts/copy-mobile.mjs'
+      - '.github/workflows/build-android.yml'
+  workflow_dispatch:
+
+jobs:
+  build-apk:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '21'
+
+      - name: Build Navi mobile web bundle
+        run: |
+          npm install --ignore-scripts
+          npx tsc -p tsconfig.mobile.json
+          node scripts/copy-mobile.mjs
+
+      - name: Prepare Capacitor Android project
+        working-directory: mobile-app
+        run: |
+          npm install
+          npx cap add android
+          node patch-manifest.cjs
+          npx cap sync android
+
+      - name: Build debug APK
+        working-directory: mobile-app/android
+        run: ./gradlew assembleDebug
+
+      - name: Rename APK
+        run: cp mobile-app/android/app/build/outputs/apk/debug/app-debug.apk navi-android.apk
+
+      - name: Upload Navi Android APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: navi-android-apk
+          path: navi-android.apk
+          retention-days: 30

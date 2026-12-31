@@ -85,6 +85,7 @@ const btnToggleCtrl = $<HTMLButtonElement>('btnToggleCtrl');
 const btnStop = $<HTMLButtonElement>('btnStop');
 const btnUnpair = $<HTMLButtonElement>('btnUnpair');
 const btnToggleSpeak = $<HTMLButtonElement>('btnToggleSpeak');
+const btnInstallApp = $<HTMLButtonElement>('btnInstallApp');
 const btnClearLog = $<HTMLButtonElement>('btnClearLog');
 const cmdInput = $<HTMLInputElement>('cmdInput');
 const btnVoice = $<HTMLButtonElement>('btnVoice');
@@ -405,7 +406,9 @@ function connectWs(): void {
   ws = socket;
 
   socket.onopen = () => {
-    connText.textContent = 'Connected to Desktop';
+    connText.textContent = base.startsWith('https://')
+      ? 'Connected to Desktop (HTTPS)'
+      : 'Connected to Desktop (LAN)';
     setDesktopModeUi(true);
     pairError.hidden = true;
     const ua = navigator.userAgent;
@@ -414,7 +417,7 @@ function connectWs(): void {
       : /ipad/i.test(ua)
         ? 'iPad'
         : /android/i.test(ua)
-          ? 'Android Phone'
+          ? 'Android App'
           : 'Mobile Browser';
     socket.send(JSON.stringify({ type: 'hello', name: label }));
   };
@@ -438,8 +441,9 @@ function connectWs(): void {
       return;
     }
     setDesktopModeUi(false);
-    if (token && isSameOriginHub()) {
-      reconnectTimer = window.setTimeout(connectWs, 3000);
+    if (token && effectiveHubBase()) {
+      connText.textContent = 'Reconnecting to Desktop…';
+      reconnectTimer = window.setTimeout(connectWs, 3500);
     }
   };
 }
@@ -604,9 +608,35 @@ renderPresets();
 updateSpeakButton();
 setupVoiceButton();
 
-if ('serviceWorker' in navigator) {
+if ('serviceWorker' in navigator && !('Capacitor' in window)) {
   navigator.serviceWorker.register('/sw.js').catch(() => {});
 }
+
+// One-tap PWA install prompt on Android/Desktop Chrome
+let deferredInstallPrompt: { prompt: () => Promise<void>; userChoice: Promise<{ outcome: string }> } | null = null;
+window.addEventListener('beforeinstallprompt', (e) => {
+  e.preventDefault();
+  deferredInstallPrompt = e as unknown as typeof deferredInstallPrompt;
+  btnInstallApp.hidden = false;
+});
+btnInstallApp.addEventListener('click', async () => {
+  if (!deferredInstallPrompt) return;
+  await deferredInstallPrompt.prompt();
+  deferredInstallPrompt = null;
+  btnInstallApp.hidden = true;
+});
+
+// Auto-reconnect immediately when phone wakes up or switches between Wi-Fi and mobile data
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'visible' && token && effectiveHubBase() && !isConnectedToDesktop()) {
+    connectWs();
+  }
+});
+window.addEventListener('online', () => {
+  if (token && effectiveHubBase() && !isConnectedToDesktop()) {
+    connectWs();
+  }
+});
 
 const hash = window.location.hash;
 if (hash.includes('pair=')) {
