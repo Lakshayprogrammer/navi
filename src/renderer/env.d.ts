@@ -1,0 +1,142 @@
+export type SessionState =
+  | 'idle'
+  | 'signing_in'
+  | 'connecting'
+  | 'active'
+  | 'stopping'
+  | 'error';
+
+export type LogLevel = 'info' | 'warn' | 'error' | 'cmd' | 'blocked';
+
+export interface LogEntry {
+  id: number;
+  ts: number;
+  level: LogLevel;
+  title: string;
+  detail?: string;
+}
+
+export interface AuthStatus {
+  signedIn: boolean;
+  accountId: string | null;
+  expiresAt: number | null;
+}
+
+export interface DisplaySourceInfo {
+  id: string;
+  name: string;
+  thumbnailDataUrl: string;
+  width: number;
+  height: number;
+  displayId?: string;
+}
+
+export interface FrameMeta {
+  frame_id: number;
+  width: number;
+  height: number;
+  input_window: number;
+  input_video_capture_ntp_ms: number;
+}
+
+export interface InkPayload {
+  clear?: boolean;
+  xy?: number[];
+  color?: string;
+  size?: number;
+  text?: string;
+}
+
+export interface CursorPayload {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
+export interface OverlayState {
+  visible: boolean;
+  sessionState: SessionState;
+  muted: boolean;
+  controlEnabled: boolean;
+  label: string;
+  labelTs: number;
+}
+
+export interface SignalingOfferRequest {
+  sdp: string;
+  ink: boolean;
+  forceRefresh?: boolean;
+}
+
+export interface SignalingAnswer {
+  sessionId: string;
+  sdp: string;
+}
+
+export interface PhoneHubStatus {
+  running: boolean;
+  port: number;
+  url: string | null;
+  pairUrl: string | null;
+  pin: string | null;
+  qrDataUrl: string | null;
+  connectedPhones: number;
+  addresses: string[];
+}
+
+export interface NaviApi {
+  getAuthStatus: () => Promise<AuthStatus>;
+  signIn: (switchAccount?: boolean) => Promise<AuthStatus>;
+  cancelSignIn: () => Promise<void>;
+  signOut: () => Promise<AuthStatus>;
+  listSources: () => Promise<DisplaySourceInfo[]>;
+  setControlEnabled: (enabled: boolean) => Promise<boolean>;
+  getControlEnabled: () => Promise<boolean>;
+  getHubStatus: () => Promise<PhoneHubStatus>;
+  startHub: () => Promise<PhoneHubStatus>;
+  stopHub: () => Promise<PhoneHubStatus>;
+  rotateHubPairing: () => Promise<PhoneHubStatus>;
+  pushPreview: (dataUrl: string) => void;
+  getMode: () => Promise<'local' | 'skydive'>;
+  setMode: (mode: 'local' | 'skydive') => Promise<'local' | 'skydive'>;
+  startLocal: (req: { sourceId: string; task?: string; muted?: boolean }) => Promise<void>;
+  startVoice: () => Promise<boolean>;
+  stopVoice: () => Promise<void>;
+  setSpeakEnabled: (enabled: boolean) => Promise<boolean>;
+  sendFollowUp: (text: string) => Promise<{ ok: boolean; message?: string }>;
+  sendOffer: (req: SignalingOfferRequest) => Promise<SignalingAnswer>;
+  startProtocol: (req: { sessionId: string; task: string; ink: boolean; sourceId: string }) => Promise<void>;
+  sendFrameMeta: (meta: FrameMeta) => void;
+  sendDataChannelMessage: (raw: string) => void;
+  interruptProtocol: () => void;
+  stopProtocol: (reason?: string) => Promise<void>;
+  setSessionState: (state: SessionState) => void;
+  setMuted: (muted: boolean) => void;
+  log: (level: LogEntry['level'], title: string, detail?: string) => void;
+  overlayStop: () => void;
+  overlayToggleMute: () => void;
+  overlayShowMain: () => void;
+  onLog: (cb: (entry: LogEntry) => void) => () => void;
+  onProtocolSend: (cb: (raw: string) => void) => () => void;
+  onProtocolReady: (cb: () => void) => () => void;
+  onProtocolEnd: (
+    cb: (info: { isError: boolean; isAccessDenied: boolean; isUsageLimit: boolean; message?: string }) => void,
+  ) => () => void;
+  onControlChanged: (cb: (enabled: boolean) => void) => () => void;
+  onEmergencyStop: (cb: () => void) => () => void;
+  onRemoteStart: (cb: (task: string) => void) => () => void;
+  onSetMuted: (cb: (muted: boolean) => void) => () => void;
+  onVoiceStatus: (cb: (info: { status: 'idle' | 'listening' | 'error'; detail?: string }) => void) => () => void;
+  onPhoneCount: (cb: (count: number) => void) => () => void;
+  onOverlayState: (cb: (state: OverlayState) => void) => () => void;
+  onOverlayInk: (cb: (payload: { ink: InkPayload; frameWidth: number; frameHeight: number }) => void) => () => void;
+  onOverlayCursor: (cb: (payload: CursorPayload) => void) => () => void;
+  onOverlayToggleMute: (cb: () => void) => () => void;
+}
+
+declare global {
+  interface Window {
+    dots: NaviApi;
+  }
+}

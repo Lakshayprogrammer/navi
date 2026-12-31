@@ -1,0 +1,29 @@
+{
+  "name": "navi-assistant",
+  "version": "0.2.0",
+  "private": false,
+  "license": "MIT",
+  "description": "Navi — Open-source cross-device work assistant for Windows Desktop and Phone (PWA companion over authenticated LAN hub with QR pairing, voice/text commands, and read-only-first desktop control).",
+  "main": "dist/main/main.js",
+  "scripts": {
+    "build:main": "tsc -p tsconfig.json",
+    "build:renderer": "tsc -p tsconfig.renderer.json",
+    "build:mobile": "tsc -p tsconfig.mobile.json",
+    "copy-assets": "node scripts/copy-assets.mjs",
+    "build": "npm run build:main && npm run build:renderer && npm run build:mobile && npm run copy-assets",
+    "start": "npm run build && electron .",
+    "test": "npm run build && node --test dist/test/*.test.js",
+    "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p tsconfig.renderer.json --noEmit && tsc -p tsconfig.mobile.json --noEmit"
+  },
+  "dependencies": {
+    "qrcode": "^1.5.4",
+    "ws": "^8.18.0"
+  },
+  "devDependencies": {
+    "@types/node": "^22.0.0",
+    "@types/qrcode": "^1.5.5",
+    "@types/ws": "^8.5.14",
+    "electron": "^35.0.0",
+    "typescript": "^5.8.0"
+  }
+}

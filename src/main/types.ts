@@ -1,0 +1,111 @@
+export type SessionState =
+  | 'idle'
+  | 'signing_in'
+  | 'connecting'
+  | 'active'
+  | 'stopping'
+  | 'error';
+
+export type LogLevel = 'info' | 'warn' | 'error' | 'cmd' | 'blocked';
+
+export interface LogEntry {
+  id: number;
+  ts: number;
+  level: LogLevel;
+  title: string;
+  detail?: string;
+}
+
+export interface AuthStatus {
+  signedIn: boolean;
+  accountId: string | null;
+  expiresAt: number | null;
+}
+
+export interface DisplaySourceInfo {
+  id: string;
+  name: string;
+  thumbnailDataUrl: string;
+  width: number;
+  height: number;
+  displayId?: string;
+}
+
+export interface FrameMeta {
+  frame_id: number;
+  width: number;
+  height: number;
+  input_window: number;
+  input_video_capture_ntp_ms: number;
+}
+
+export interface InkPayload {
+  clear?: boolean;
+  xy?: number[];
+  color?: string;
+  size?: number;
+  text?: string;
+}
+
+export interface CursorPayload {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
+export interface OverlayState {
+  visible: boolean;
+  sessionState: SessionState;
+  muted: boolean;
+  controlEnabled: boolean;
+  label: string;
+  labelTs: number;
+}
+
+export interface StartSessionRequest {
+  sourceId: string;
+  task: string;
+  voice: boolean;
+  muted: boolean;
+  ink: boolean;
+  maxMinutes: number;
+}
+
+export interface SignalingOfferRequest {
+  sdp: string;
+  ink: boolean;
+  forceRefresh?: boolean;
+}
+
+export interface SignalingAnswer {
+  sessionId: string;
+  sdp: string;
+}
+
+export interface ProtocolCommandEvent {
+  method: string;
+  params: Record<string, unknown>;
+  executed: boolean;
+  reason?: string;
+}
+
+export interface PhoneHubStatus {
+  running: boolean;
+  port: number;
+  url: string | null;
+  pairUrl: string | null;
+  pin: string | null;
+  qrDataUrl: string | null;
+  connectedPhones: number;
+  addresses: string[];
+}
+
+export type RemoteAction = 'start' | 'stop' | 'mute' | 'unmute' | 'control_on' | 'control_off';
+
+export interface RemoteCommandPayload {
+  source: 'phone' | 'desktop';
+  text?: string;
+  action?: RemoteAction;
+}
+

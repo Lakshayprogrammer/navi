@@ -1,0 +1,21 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self'; script-src 'self';" />
+  <title>Navi Overlay</title>
+  <link rel="stylesheet" href="overlay.css" />
+</head>
+<body>
+  <canvas id="inkCanvas"></canvas>
+  <div id="virtualCursor" hidden></div>
+  <div id="pillWrap">
+    <div id="pill" class="pill">
+      <span class="orb" aria-hidden="true"><i></i><i></i><i></i></span>
+      <span id="pillText">Listening</span>
+      <span id="pillMode" class="mode">RO</span>
+    </div>
+  </div>
+  <script type="module" src="overlay.js"></script>
+</body>
+</html>

@@ -1,0 +1,7 @@
+node_modules/
+dist/
+*.log
+account.bin
+navi-notes.json
+.env
+.env.*
