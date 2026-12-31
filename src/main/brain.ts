@@ -331,8 +331,14 @@ export class NaviBrain {
         messages,
         stream: false,
         format: 'json',
+        keep_alive: '15m',
+        options: {
+          num_gpu: 0,
+          num_predict: 160,
+          temperature: 0.3,
+        },
       }),
-      signal: AbortSignal.timeout(30_000),
+      signal: AbortSignal.timeout(90_000),
     });
     if (!res.ok) {
       throw new Error(`Ollama returned HTTP ${res.status}`);
