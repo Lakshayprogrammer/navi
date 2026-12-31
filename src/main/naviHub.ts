@@ -328,6 +328,18 @@ export class NaviHub {
     const urlObj = new URL(req.url ?? '/', `http://127.0.0.1:${this.port}`);
     const pathname = urlObj.pathname;
 
+    // Allow cross-origin API requests from hosted HTTPS PWA (still strictly Bearer-token / PIN gated)
+    if (pathname.startsWith('/api/')) {
+      res.setHeader('Access-Control-Allow-Origin', '*');
+      res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
+      res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization');
+      if (req.method === 'OPTIONS') {
+        res.writeHead(204);
+        res.end();
+        return;
+      }
+    }
+
     // Pair with 6-digit PIN
     if (req.method === 'POST' && pathname === '/api/pair') {
       if (Date.now() < this.pinLockedUntil) {

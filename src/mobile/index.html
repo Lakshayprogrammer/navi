@@ -8,7 +8,7 @@
   <link rel="manifest" href="/manifest.json" />
   <link rel="icon" href="/icon.svg" type="image/svg+xml" />
   <link rel="stylesheet" href="/styles.css" />
-  <title>Navi — Phone Companion</title>
+  <title>Navi — Mobile Assistant</title>
 </head>
 <body>
   <div class="wrap">
@@ -17,34 +17,23 @@
         <span class="orb" id="orb" aria-hidden="true"><i></i><i></i><i></i></span>
         <div>
           <h1>Navi</h1>
-          <p id="connText">Disconnected</p>
+          <p id="connText">Mobile Assistant Ready</p>
         </div>
       </div>
       <div class="badges">
-        <span class="pill" id="modeBadge">RO</span>
-        <span class="pill" id="stateBadge">Idle</span>
+        <span class="pill" id="modeBadge">MOBILE</span>
+        <span class="pill active" id="stateBadge">Ready</span>
       </div>
     </header>
 
-    <!-- Pairing screen -->
-    <section class="card" id="pairCard">
-      <h2>Pair with Navi Desktop</h2>
-      <p class="muted">Scan the QR code in Navi Desktop's <strong>Phone Companion</strong> panel, or enter the 6-digit PIN shown there.</p>
-      <div class="pin-row">
-        <input id="pinInput" type="text" inputmode="numeric" maxlength="6" placeholder="6-digit PIN" autocomplete="off" />
-        <button class="btn primary" id="btnPair">Pair</button>
-      </div>
-      <p class="error" id="pairError" hidden></p>
-    </section>
-
-    <!-- Main phone controller -->
-    <main id="controller" hidden>
-      <section class="card preview-card">
+    <!-- Main mobile assistant (works standalone on Vercel & also connects to Desktop!) -->
+    <main id="controller">
+      <section class="card preview-card" id="previewCard" hidden>
         <img id="previewImg" alt="Desktop screen preview" hidden />
         <div id="previewEmpty" class="preview-empty">Waiting for desktop preview…</div>
       </section>
 
-      <section class="card">
+      <section class="card" id="desktopControlsCard" hidden>
         <div class="controls-grid">
           <button class="btn primary" id="btnStart">Start Voice</button>
           <button class="btn" id="btnMute">Mute</button>
@@ -56,20 +45,42 @@
       <section class="card">
         <div class="row-head">
           <h2>Command Navi</h2>
-          <button class="btn ghost small" id="btnUnpair">Unpair</button>
+          <div class="head-actions">
+            <button class="btn ghost small" id="btnToggleSpeak" title="Toggle voice replies">Voice: ON</button>
+            <button class="btn ghost small" id="btnShowPair">Pair PC</button>
+            <button class="btn ghost small" id="btnUnpair" hidden>Disconnect PC</button>
+          </div>
         </div>
         <div class="cmd-box">
-          <input id="cmdInput" type="text" placeholder="Tell Navi what to do on your desktop…" enterkeyhint="send" />
+          <input id="cmdInput" type="text" placeholder="Say or type a command (e.g. hello, open youtube)…" enterkeyhint="send" />
           <button class="btn" id="btnVoice" title="Voice command">Mic</button>
           <button class="btn primary" id="btnSend">Send</button>
         </div>
         <div class="chips" id="presetChips"></div>
       </section>
 
+      <!-- Collapsible PC Pairing panel -->
+      <section class="card" id="pairCard" hidden>
+        <div class="row-head">
+          <h2>Connect to Navi Desktop</h2>
+          <button class="btn ghost small" id="btnClosePair">Close</button>
+        </div>
+        <p class="muted">Enter your PC's Navi Hub URL (or leave default when opened from QR) and the 6-digit PIN shown on Navi Desktop.</p>
+        <input id="hubUrlInput" type="url" placeholder="https://your-tunnel-url or http://192.168.1.33:3780" autocomplete="off" />
+        <div class="pin-row">
+          <input id="pinInput" type="text" inputmode="numeric" maxlength="6" placeholder="6-digit PIN" autocomplete="off" />
+          <button class="btn primary" id="btnPair">Pair</button>
+        </div>
+        <p class="error" id="pairError" hidden></p>
+      </section>
+
       <section class="card">
-        <h2>Live Activity</h2>
+        <div class="row-head">
+          <h2>Live Activity</h2>
+          <button class="btn ghost small" id="btnClearLog">Clear</button>
+        </div>
         <div class="logs" id="logList">
-          <div class="muted center">Synced with Navi Desktop</div>
+          <div class="muted center">Navi is ready! Tap Mic or try "hello", "help", or "open youtube".</div>
         </div>
       </section>
     </main>

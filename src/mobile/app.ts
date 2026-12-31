@@ -16,32 +16,65 @@ interface Snapshot {
 }
 
 const TOKEN_KEY = 'navi_phone_token';
+const HUB_URL_KEY = 'navi_hub_url';
+const NOTES_KEY = 'navi_mobile_notes';
+const SPEAK_KEY = 'navi_mobile_speak';
+
 const DEFAULT_PRESETS = [
+  'hello',
   'help',
-  'status',
-  'screenshot',
-  'open notepad',
-  'open calc',
+  'what time is it',
+  'open youtube',
   'notes',
+  'timer 5m',
 ];
+
+const SITE_SHORTCUTS: Record<string, string> = {
+  youtube: 'https://www.youtube.com',
+  github: 'https://github.com',
+  gmail: 'https://mail.google.com',
+  chatgpt: 'https://chatgpt.com',
+  google: 'https://www.google.com',
+  calendar: 'https://calendar.google.com',
+  drive: 'https://drive.google.com',
+  docs: 'https://docs.google.com',
+  whatsapp: 'https://web.whatsapp.com',
+  linkedin: 'https://www.linkedin.com',
+  reddit: 'https://www.reddit.com',
+};
+
+const HELP_TEXT = [
+  'hello / hi / time / date / help',
+  'open <site|url> (youtube, github, gmail, chatgpt, google, https://...)',
+  'search <query> | play <song/video>',
+  'note <text> | notes | clear notes',
+  'timer <N>s | <N>m',
+  'Pair PC: tap "Pair PC" to connect live to Navi Desktop',
+].join('\n');
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 const orb = $('orb');
 const connText = $('connText');
 const modeBadge = $('modeBadge');
 const stateBadge = $('stateBadge');
-const pairCard = $('pairCard');
-const pinInput = $<HTMLInputElement>('pinInput');
-const btnPair = $<HTMLButtonElement>('btnPair');
-const pairError = $('pairError');
-const controller = $('controller');
+const previewCard = $('previewCard');
 const previewImg = $<HTMLImageElement>('previewImg');
 const previewEmpty = $('previewEmpty');
+const desktopControlsCard = $('desktopControlsCard');
+const pairCard = $('pairCard');
+const hubUrlInput = $<HTMLInputElement>('hubUrlInput');
+const pinInput = $<HTMLInputElement>('pinInput');
+const btnPair = $<HTMLButtonElement>('btnPair');
+const btnShowPair = $<HTMLButtonElement>('btnShowPair');
+const btnClosePair = $<HTMLButtonElement>('btnClosePair');
+const pairError = $('pairError');
 const btnStart = $<HTMLButtonElement>('btnStart');
 const btnMute = $<HTMLButtonElement>('btnMute');
 const btnToggleCtrl = $<HTMLButtonElement>('btnToggleCtrl');
 const btnStop = $<HTMLButtonElement>('btnStop');
 const btnUnpair = $<HTMLButtonElement>('btnUnpair');
+const btnToggleSpeak = $<HTMLButtonElement>('btnToggleSpeak');
+const btnClearLog = $<HTMLButtonElement>('btnClearLog');
 const cmdInput = $<HTMLInputElement>('cmdInput');
 const btnVoice = $<HTMLButtonElement>('btnVoice');
 const btnSend = $<HTMLButtonElement>('btnSend');
@@ -49,9 +82,12 @@ const presetChips = $('presetChips');
 const logList = $('logList');
 
 let token = '';
+let hubBase = '';
 let ws: WebSocket | null = null;
+let localLogSeq = 0;
+let speakEnabled = localStorage.getItem(SPEAK_KEY) !== '0';
 let state: Snapshot = {
-  sessionState: 'idle',
+  sessionState: 'ready',
   muted: false,
   controlEnabled: false,
   signedIn: false,
@@ -59,6 +95,40 @@ let state: Snapshot = {
   logs: [],
 };
 let reconnectTimer: number | null = null;
+
+function isSameOriginHub(): boolean {
+  const host = window.location.hostname;
+  return (
+    host === 'localhost' ||
+    host === '127.0.0.1' ||
+    /^\d{1,3}(\.\d{1,3}){3}$/.test(host)
+  );
+}
+
+function effectiveHubBase(): string {
+  if (hubBase) return hubBase.replace(/\/+$/, '');
+  return isSameOriginHub() ? window.location.origin : '';
+}
+
+function isConnectedToDesktop(): boolean {
+  return Boolean(ws && ws.readyState === WebSocket.OPEN);
+}
+
+function speak(text: string): void {
+  if (!speakEnabled || !('speechSynthesis' in window)) return;
+  try {
+    window.speechSynthesis.cancel();
+    const utter = new SpeechSynthesisUtterance(text.replace(/\s+/g, ' ').slice(0, 260));
+    utter.rate = 1.02;
+    window.speechSynthesis.speak(utter);
+  } catch {
+    // ignore speech synthesis errors
+  }
+}
+
+function updateSpeakButton(): void {
+  btnToggleSpeak.textContent = speakEnabled ? 'Voice: ON' : 'Voice: OFF';
+}
 
 function renderPresets(): void {
   presetChips.innerHTML = '';
@@ -77,7 +147,7 @@ function renderPresets(): void {
 function renderLogs(logs: LogEntry[]): void {
   logList.innerHTML = '';
   if (!logs.length) {
-    logList.innerHTML = '<div class="muted center">Synced with Navi Desktop</div>';
+    logList.innerHTML = '<div class="muted center">Navi is ready!</div>';
     return;
   }
   for (const entry of logs.slice(-80)) {
@@ -108,6 +178,25 @@ function appendLogRow(entry: LogEntry): void {
   logList.scrollTop = logList.scrollHeight;
 }
 
+function localLog(level: string, title: string, detail?: string): void {
+  appendLogRow({ id: ++localLogSeq, ts: Date.now(), level, title, detail });
+}
+
+function setDesktopModeUi(connected: boolean): void {
+  previewCard.hidden = !connected;
+  desktopControlsCard.hidden = !connected;
+  btnUnpair.hidden = !connected;
+  btnShowPair.hidden = connected;
+  if (connected) pairCard.hidden = true;
+  if (!connected) {
+    connText.textContent = 'Mobile Assistant (Standalone)';
+    modeBadge.textContent = 'MOBILE';
+    modeBadge.className = 'pill';
+    stateBadge.textContent = 'Ready';
+    stateBadge.className = 'pill active';
+  }
+}
+
 function applyState(next: Partial<Snapshot>): void {
   state = { ...state, ...next };
   stateBadge.textContent = state.sessionState;
@@ -130,9 +219,117 @@ function applyState(next: Partial<Snapshot>): void {
   }
 }
 
-function showPairedUi(paired: boolean): void {
-  pairCard.hidden = paired;
-  controller.hidden = !paired;
+function readNotes(): string[] {
+  try {
+    const raw = JSON.parse(localStorage.getItem(NOTES_KEY) ?? '[]');
+    return Array.isArray(raw) ? raw.filter((x): x is string => typeof x === 'string') : [];
+  } catch {
+    return [];
+  }
+}
+
+function saveNotes(notes: string[]): void {
+  localStorage.setItem(NOTES_KEY, JSON.stringify(notes.slice(-100)));
+}
+
+function runStandaloneCommand(rawText: string): void {
+  const text = rawText.replace(/^(?:hey\s+navi|ok\s+navi|navi)[,:\s]+/i, '').trim();
+  if (!text) return;
+  const lower = text.toLowerCase();
+
+  localLog('info', `[You] ${text}`);
+  orb.classList.add('active');
+  window.setTimeout(() => orb.classList.remove('active'), 1200);
+
+  const reply = (msg: string, shouldSpeak = true) => {
+    localLog('info', 'Navi', msg);
+    if (shouldSpeak) speak(msg);
+  };
+
+  if (/^(hi|hello|hey|yo|good morning|good afternoon|good evening|hlo|helo)[!.\s]*$/.test(lower)) {
+    return reply('Hi! I am Navi on your phone. Say "open youtube", "what time is it", "note ...", or "help".');
+  }
+  if (/how are you/.test(lower)) {
+    return reply("I'm ready to help! What can I do for you?");
+  }
+  if (/who are you|what is your name/.test(lower)) {
+    return reply('I am Navi, your open-source assistant for desktop and phone.');
+  }
+  if (/thank(s| you)/.test(lower)) {
+    return reply("You're welcome!");
+  }
+  if (/what(?:'s| is)?(?: the)? time|current time|^time$/.test(lower)) {
+    return reply(`It is ${new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}.`);
+  }
+  if (/what(?:'s| is)?(?: the)? (?:date|day)|today(?:'s)? date|^date$/.test(lower)) {
+    return reply(`Today is ${new Date().toLocaleDateString([], { weekday: 'long', month: 'long', day: 'numeric', year: 'numeric' })}.`);
+  }
+  if (lower === 'help' || lower === '?' || lower === 'commands') {
+    return reply(HELP_TEXT, false);
+  }
+  if (lower === 'status') {
+    return reply('Running in standalone Mobile mode. Tap "Pair PC" to connect to Navi Desktop.');
+  }
+  if (lower === 'notes' || lower === 'list notes') {
+    const notes = readNotes();
+    const msg = notes.length ? notes.map((n, i) => `${i + 1}. ${n}`).join('\n') : 'No saved notes yet.';
+    return reply(msg, notes.length === 0);
+  }
+  if (lower === 'clear notes') {
+    saveNotes([]);
+    return reply('Cleared all saved notes.');
+  }
+  const noteMatch = /^(?:note|remember|save note)\s+(.+)$/i.exec(text);
+  if (noteMatch) {
+    const notes = readNotes();
+    notes.push(noteMatch[1].trim());
+    saveNotes(notes);
+    return reply(`Saved note #${notes.length}: ${noteMatch[1].trim()}`);
+  }
+  const timerMatch = /^(?:set\s+(?:a\s+)?)?timer\s+(?:for\s+)?(\d+)\s*(s|sec|secs|second|seconds|m|min|mins|minute|minutes)?$/i.exec(text);
+  if (timerMatch) {
+    const amount = Number(timerMatch[1]);
+    const isMin = (timerMatch[2] ?? 's').toLowerCase().startsWith('m');
+    const ms = Math.min(amount * (isMin ? 60_000 : 1000), 6 * 60 * 60_000);
+    const label = `${amount} ${isMin ? (amount === 1 ? 'minute' : 'minutes') : amount === 1 ? 'second' : 'seconds'}`;
+    window.setTimeout(() => {
+      localLog('warn', 'Navi Timer', `Your ${label} timer is finished!`);
+      speak(`Your ${label} timer is finished!`);
+    }, ms);
+    return reply(`Timer set for ${label}.`);
+  }
+  const playMatch = /^play\s+(.+)$/i.exec(text);
+  if (playMatch) {
+    const q = playMatch[1].trim();
+    window.open(`https://www.youtube.com/results?search_query=${encodeURIComponent(q)}`, '_blank', 'noopener');
+    return reply(`Searching YouTube for ${q}.`);
+  }
+  const searchMatch = /^(?:search|google|find)\s+(?:for\s+)?(.+)$/i.exec(text);
+  if (searchMatch) {
+    const q = searchMatch[1].trim();
+    window.open(`https://www.google.com/search?q=${encodeURIComponent(q)}`, '_blank', 'noopener');
+    return reply(`Searching Google for ${q}.`);
+  }
+  const openMatch = /^(?:open|launch|go to)\s+(.+)$/i.exec(text);
+  if (openMatch) {
+    const target = openMatch[1].trim();
+    const key = target.toLowerCase();
+    if (/^https?:\/\//i.test(target)) {
+      window.open(target, '_blank', 'noopener');
+      return reply(`Opening ${target}`);
+    }
+    if (key in SITE_SHORTCUTS) {
+      window.open(SITE_SHORTCUTS[key], '_blank', 'noopener');
+      return reply(`Opening ${key}.`);
+    }
+    if (/^[a-z0-9-]+(\.[a-z0-9-]+)+(\/.*)?$/i.test(target)) {
+      window.open(`https://${target}`, '_blank', 'noopener');
+      return reply(`Opening ${target}`);
+    }
+    return reply(`I couldn't open "${target}" on mobile. Tap "Pair PC" to open desktop apps and folders.`);
+  }
+
+  return reply(`I heard "${text}". Type "help" for mobile commands, or tap "Pair PC" to command your desktop.`);
 }
 
 function clearPairing(message?: string): void {
@@ -144,27 +341,39 @@ function clearPairing(message?: string): void {
   }
   ws?.close();
   ws = null;
-  connText.textContent = 'Not paired';
-  showPairedUi(false);
+  setDesktopModeUi(false);
   if (message) {
     pairError.textContent = message;
     pairError.hidden = false;
+    pairCard.hidden = false;
   }
 }
 
 function connectWs(): void {
-  if (!token) return;
+  const base = effectiveHubBase();
+  if (!token || !base) {
+    setDesktopModeUi(false);
+    return;
+  }
   if (reconnectTimer !== null) {
     window.clearTimeout(reconnectTimer);
     reconnectTimer = null;
   }
-  const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-  const socket = new WebSocket(`${proto}//${window.location.host}/ws?token=${encodeURIComponent(token)}`);
+  const wsBase = base.replace(/^http:/i, 'ws:').replace(/^https:/i, 'wss:');
+  let socket: WebSocket;
+  try {
+    socket = new WebSocket(`${wsBase}/ws?token=${encodeURIComponent(token)}`);
+  } catch (err) {
+    pairError.textContent = `Could not connect: ${String(err)}`;
+    pairError.hidden = false;
+    setDesktopModeUi(false);
+    return;
+  }
   ws = socket;
 
   socket.onopen = () => {
     connText.textContent = 'Connected to Desktop';
-    showPairedUi(true);
+    setDesktopModeUi(true);
     pairError.hidden = true;
   };
 
@@ -185,58 +394,68 @@ function connectWs(): void {
       clearPairing('Pairing expired or rotated. Re-scan QR code from Navi Desktop.');
       return;
     }
-    connText.textContent = 'Reconnecting…';
-    if (token) {
-      reconnectTimer = window.setTimeout(connectWs, 2500);
+    setDesktopModeUi(false);
+    if (token && isSameOriginHub()) {
+      reconnectTimer = window.setTimeout(connectWs, 3000);
     }
   };
 }
 
 async function sendCommand(payload: { text?: string; action?: string }): Promise<void> {
-  if (!token) return;
-  if (ws && ws.readyState === WebSocket.OPEN) {
-    ws.send(JSON.stringify({ type: 'command', ...payload }));
+  if (isConnectedToDesktop()) {
+    ws!.send(JSON.stringify({ type: 'command', ...payload }));
     return;
   }
-  const res = await fetch('/api/command', {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      Authorization: `Bearer ${token}`,
-    },
-    body: JSON.stringify(payload),
-  });
-  if (res.status === 401) {
-    clearPairing('Session expired. Pair again.');
+  if (payload.text) {
+    runStandaloneCommand(payload.text);
   }
 }
 
 async function pairWithPin(): Promise<void> {
   pairError.hidden = true;
+  const enteredUrl = hubUrlInput.value.trim().replace(/\/+$/, '');
+  const base = enteredUrl || effectiveHubBase();
+  if (!base) {
+    pairError.textContent = 'Enter your Navi Desktop Hub URL first.';
+    pairError.hidden = false;
+    return;
+  }
+  if (window.location.protocol === 'https:' && /^http:/i.test(base)) {
+    pairError.textContent =
+      'Browsers block http:// connections from an https:// page. Open the http:// URL directly on Wi-Fi, or use an https:// tunnel URL.';
+    pairError.hidden = false;
+    return;
+  }
   const pin = pinInput.value.trim();
   if (pin.length !== 6) {
     pairError.textContent = 'Enter the 6-digit PIN shown on Navi Desktop.';
     pairError.hidden = false;
     return;
   }
-  const res = await fetch('/api/pair', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ pin }),
-  });
-  const data = (await res.json()) as { token?: string; error?: string };
-  if (!res.ok || !data.token) {
-    pairError.textContent = data.error ?? 'Pairing failed.';
+  try {
+    const res = await fetch(`${base}/api/pair`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ pin }),
+    });
+    const data = (await res.json()) as { token?: string; error?: string };
+    if (!res.ok || !data.token) {
+      pairError.textContent = data.error ?? 'Pairing failed.';
+      pairError.hidden = false;
+      return;
+    }
+    hubBase = base;
+    token = data.token;
+    localStorage.setItem(HUB_URL_KEY, hubBase);
+    localStorage.setItem(TOKEN_KEY, token);
+    pinInput.value = '';
+    connectWs();
+  } catch {
+    pairError.textContent = `Could not reach ${base}. Check same Wi-Fi or URL.`;
     pairError.hidden = false;
-    return;
   }
-  token = data.token;
-  localStorage.setItem(TOKEN_KEY, token);
-  pinInput.value = '';
-  connectWs();
 }
 
-// Speech recognition for quick voice commands on phone browsers
 function setupVoiceButton(): void {
   const w = window as unknown as {
     SpeechRecognition?: new () => {
@@ -280,9 +499,7 @@ function setupVoiceButton(): void {
     rec.onresult = (e) => {
       const transcript = e.results?.[0]?.[0]?.transcript?.trim();
       if (transcript) {
-        cmdInput.value = transcript;
         void sendCommand({ text: transcript });
-        cmdInput.value = '';
       }
     };
     rec.onerror = () => {};
@@ -295,9 +512,24 @@ function setupVoiceButton(): void {
   });
 }
 
+btnShowPair.addEventListener('click', () => {
+  pairCard.hidden = false;
+  hubUrlInput.value = effectiveHubBase();
+});
+btnClosePair.addEventListener('click', () => {
+  pairCard.hidden = true;
+});
 btnPair.addEventListener('click', () => void pairWithPin());
 pinInput.addEventListener('keydown', (e) => {
   if (e.key === 'Enter') void pairWithPin();
+});
+btnToggleSpeak.addEventListener('click', () => {
+  speakEnabled = !speakEnabled;
+  localStorage.setItem(SPEAK_KEY, speakEnabled ? '1' : '0');
+  updateSpeakButton();
+});
+btnClearLog.addEventListener('click', () => {
+  logList.innerHTML = '<div class="muted center">Log cleared.</div>';
 });
 
 btnStart.addEventListener('click', () => void sendCommand({ action: 'start' }));
@@ -323,8 +555,9 @@ cmdInput.addEventListener('keydown', (e) => {
   }
 });
 
-// Bootstrap: auto-pair from QR hash (#pair=...) and immediately clean URL bar
+// Bootstrap
 renderPresets();
+updateSpeakButton();
 setupVoiceButton();
 
 if ('serviceWorker' in navigator) {
@@ -338,10 +571,13 @@ if (hash.startsWith('#pair=')) {
   window.history.replaceState(null, '', window.location.pathname);
 } else {
   token = localStorage.getItem(TOKEN_KEY) ?? '';
+  hubBase = localStorage.getItem(HUB_URL_KEY) ?? '';
 }
 
-if (token) {
+hubUrlInput.value = effectiveHubBase();
+
+if (token && effectiveHubBase()) {
   connectWs();
 } else {
-  showPairedUi(false);
+  setDesktopModeUi(false);
 }
