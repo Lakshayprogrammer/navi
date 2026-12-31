@@ -550,6 +550,7 @@ app.whenReady().then(() => {
     },
     onTranscript: (text, confidence) => {
       emitLog('info', `[Voice] "${text}"`, `confidence ${(confidence * 100).toFixed(0)}%`);
+      pushOverlayState({ label: `Heard: ${text}`, labelTs: Date.now() });
       void localAssistant.run(text, 'desktop');
     },
   });

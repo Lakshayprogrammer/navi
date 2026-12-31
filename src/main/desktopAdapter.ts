@@ -116,7 +116,9 @@ while ($null -ne ($line = [Console]::In.ReadLine())) {
         [DotsWinInput]::mouse_event([DotsWinInput]::MOUSEEVENTF_LEFTUP, 0, 0, 0, [UIntPtr]::Zero)
       }
       "wheel" {
-        [DotsWinInput]::SetCursorPos([int]$cmd.x, [int]$cmd.y) | Out-Null
+        if ($cmd.x -ge 0 -and $cmd.y -ge 0) {
+          [DotsWinInput]::SetCursorPos([int]$cmd.x, [int]$cmd.y) | Out-Null
+        }
         if ($cmd.dy -ne 0) { [DotsWinInput]::mouse_event([DotsWinInput]::MOUSEEVENTF_WHEEL, 0, 0, [int]$cmd.dy, [UIntPtr]::Zero) }
         if ($cmd.dx -ne 0) { [DotsWinInput]::mouse_event([DotsWinInput]::MOUSEEVENTF_HWHEEL, 0, 0, [int]$cmd.dx, [UIntPtr]::Zero) }
       }
@@ -168,6 +170,14 @@ const VK_MAP: Record<string, number> = {
   back: 0xa6,
   browserback: 0xa6,
   browser_back: 0xa6,
+  forward: 0xa7,
+  volume_mute: 0xad,
+  volume_down: 0xae,
+  volume_up: 0xaf,
+  media_next: 0xb0,
+  media_prev: 0xb1,
+  media_stop: 0xb2,
+  media_play_pause: 0xb3,
 };
 
 function resolveVk(name: string): number | null {
@@ -396,7 +406,8 @@ export class DesktopAdapter {
         return this.sendWinCommand({ op: 'up', x: to.x, y: to.y });
       }
       case 'skydive_scroll': {
-        const pt = this.mapPoint(Number(params.x ?? 0), Number(params.y ?? 0));
+        const usePos = params.x !== undefined && params.y !== undefined;
+        const pt = usePos ? this.mapPoint(Number(params.x), Number(params.y)) : { x: -1, y: -1 };
         const dx = Math.round(Number(params.dx ?? 0));
         const dy = Math.round(Number(params.dy ?? 0));
         return this.sendWinCommand({ op: 'wheel', x: pt.x, y: pt.y, dx, dy });

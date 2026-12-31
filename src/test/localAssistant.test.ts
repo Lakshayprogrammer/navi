@@ -22,6 +22,7 @@ test('LocalAssistant runs zero-sign-in work commands, notes, search, open URL, a
     notesPath,
     userHome: tmpDir,
     ollamaUrl: 'http://127.0.0.1:1', // ensure offline test doesn't hang on real Ollama
+    resolveYouTubeVideo: async () => 'https://www.youtube.com/watch?v=dQw4w9WgXcQ&autoplay=1',
     openExternal: async (url) => {
       opened.push(url);
     },
@@ -60,9 +61,30 @@ test('LocalAssistant runs zero-sign-in work commands, notes, search, open URL, a
     assert.equal((await assistant.run('open navi foldder', 'desktop')).ok, true);
     assert.equal(openedPaths[1], naviDir);
 
-    // play on YouTube
-    assert.equal((await assistant.run('play lofi music', 'phone')).ok, true);
-    assert.match(opened[0], /youtube\.com\/results\?search_query=lofi%20music/);
+    // play on YouTube auto-resolves watch URL
+    assert.equal((await assistant.run('play lofi music for me', 'phone')).ok, true);
+    assert.equal(opened[0], 'https://www.youtube.com/watch?v=dQw4w9WgXcQ&autoplay=1');
+
+    // 1-phrase voice actions: scroll, media, browser tabs, dictation
+    assert.equal((await assistant.run('scroll down', 'desktop')).ok, true);
+    assert.equal(dispatched[dispatched.length - 1]?.method, 'skydive_scroll');
+    assert.equal(dispatched[dispatched.length - 1]?.params.dy, -600);
+
+    assert.equal((await assistant.run('new tab', 'desktop')).ok, true);
+    assert.equal(dispatched[dispatched.length - 1]?.params.key, 'ctrl+t');
+
+    assert.equal((await assistant.run('close tap', 'desktop')).ok, true);
+    assert.equal(dispatched[dispatched.length - 1]?.params.key, 'ctrl+w');
+
+    assert.equal((await assistant.run('pause', 'desktop')).ok, true);
+    assert.equal(dispatched[dispatched.length - 1]?.params.key, 'media_play_pause');
+
+    assert.equal((await assistant.run('volume up', 'desktop')).ok, true);
+    assert.equal(dispatched[dispatched.length - 1]?.params.key, 'volume_up');
+
+    assert.equal((await assistant.run('write hello world', 'desktop')).ok, true);
+    assert.equal(dispatched[dispatched.length - 1]?.method, 'type_text');
+    assert.equal(dispatched[dispatched.length - 1]?.params.text, 'hello world');
 
     // notes persistence
     assert.equal((await assistant.run('note Finish quarterly report', 'phone')).ok, true);
@@ -83,9 +105,9 @@ test('LocalAssistant runs zero-sign-in work commands, notes, search, open URL, a
 
     // desktop commands route through DesktopAdapter (respecting read-only mode)
     assert.equal((await assistant.run('click 100,200', 'phone')).ok, true);
-    assert.equal(dispatched[0]?.method, 'click');
-    assert.equal(dispatched[0]?.params.x, 100);
-    assert.equal(dispatched[0]?.params.y, 200);
+    assert.equal(dispatched[dispatched.length - 1]?.method, 'click');
+    assert.equal(dispatched[dispatched.length - 1]?.params.x, 100);
+    assert.equal(dispatched[dispatched.length - 1]?.params.y, 200);
 
     // unsafe shell injection refused
     assert.equal((await assistant.run('open calc && whoami', 'phone')).ok, false);

@@ -8,6 +8,7 @@ export interface LocalAssistantDeps {
   notesPath: string;
   userHome?: string;
   ollamaUrl?: string;
+  resolveYouTubeVideo?: (query: string) => Promise<string | null>;
   openExternal: (url: string) => Promise<void>;
   openPath?: (targetPath: string) => Promise<string>;
   refreshPreview: () => Promise<void>;
@@ -65,23 +66,105 @@ const SITE_SHORTCUTS: Record<string, string> = {
 };
 
 const HELP_TEXT = [
-  'hello / hi / time / date / status / help',
-  'open <app | site | folder | url>  (e.g. open youtube, open navi folder, open downloads, open notepad)',
-  'search <query>  |  play <song/video>',
-  'note <text>  |  notes  |  clear notes',
-  'timer <N>s | <N>m',
-  'screenshot / preview',
-  'move <x>,<y> | click <x>,<y> | rightclick <x>,<y> | type <text> | key <combo> | scroll <dy>',
+  'Apps/Sites/Folders: open youtube | open navi folder | open downloads | open notepad',
+  'Media: play <song> (auto-plays #1 YouTube result!) | pause | resume | next song | volume up/down | mute audio | fullscreen',
+  'Browser: new tab | close tab | next tab | refresh page | go back | scroll down/up | page down/up | find <text>',
+  'Editing/Windows: copy | paste | cut | undo | redo | select all | save | enter | switch window | show desktop | minimize | maximize | close window',
+  'Typing: type <text> | write <text>',
+  'Work: search <query> | note <text> | notes | timer <N>s/<N>m | screenshot | status | time | date',
 ].join('\n');
+
+// Instant 1-phrase voice/text actions -> Windows keyboard/media/scroll dispatch
+const QUICK_KEYS: Record<string, { key: string; label: string }> = {
+  pause: { key: 'media_play_pause', label: 'Play / Pause' },
+  resume: { key: 'media_play_pause', label: 'Play / Pause' },
+  'pause video': { key: 'media_play_pause', label: 'Play / Pause' },
+  'resume video': { key: 'media_play_pause', label: 'Play / Pause' },
+  'play pause': { key: 'media_play_pause', label: 'Play / Pause' },
+  'next song': { key: 'media_next', label: 'Next track' },
+  'next video': { key: 'media_next', label: 'Next track' },
+  'next track': { key: 'media_next', label: 'Next track' },
+  'previous song': { key: 'media_prev', label: 'Previous track' },
+  'previous video': { key: 'media_prev', label: 'Previous track' },
+  'prev song': { key: 'media_prev', label: 'Previous track' },
+  'volume up': { key: 'volume_up', label: 'Volume up' },
+  louder: { key: 'volume_up', label: 'Volume up' },
+  'volume down': { key: 'volume_down', label: 'Volume down' },
+  quieter: { key: 'volume_down', label: 'Volume down' },
+  'mute audio': { key: 'volume_mute', label: 'Toggled audio mute' },
+  'unmute audio': { key: 'volume_mute', label: 'Toggled audio mute' },
+  'mute sound': { key: 'volume_mute', label: 'Toggled audio mute' },
+  fullscreen: { key: 'f', label: 'Toggled fullscreen' },
+  'full screen': { key: 'f', label: 'Toggled fullscreen' },
+  'exit fullscreen': { key: 'escape', label: 'Exited fullscreen' },
+  'new tab': { key: 'ctrl+t', label: 'Opened new tab' },
+  'close tab': { key: 'ctrl+w', label: 'Closed tab' },
+  'close tap': { key: 'ctrl+w', label: 'Closed tab' },
+  'next tab': { key: 'ctrl+tab', label: 'Switched to next tab' },
+  'previous tab': { key: 'ctrl+shift+tab', label: 'Switched to previous tab' },
+  'refresh page': { key: 'f5', label: 'Refreshed page' },
+  reload: { key: 'f5', label: 'Reloaded page' },
+  'go back': { key: 'alt+left', label: 'Went back' },
+  'go forward': { key: 'alt+right', label: 'Went forward' },
+  'address bar': { key: 'ctrl+l', label: 'Focused address bar' },
+  'page down': { key: 'pagedown', label: 'Page down' },
+  'page up': { key: 'pageup', label: 'Page up' },
+  'go to top': { key: 'ctrl+home', label: 'Jumped to top' },
+  'go to bottom': { key: 'ctrl+end', label: 'Jumped to bottom' },
+  copy: { key: 'ctrl+c', label: 'Copied' },
+  paste: { key: 'ctrl+v', label: 'Pasted' },
+  cut: { key: 'ctrl+x', label: 'Cut' },
+  undo: { key: 'ctrl+z', label: 'Undid last action' },
+  redo: { key: 'ctrl+y', label: 'Redid action' },
+  'select all': { key: 'ctrl+a', label: 'Selected all' },
+  save: { key: 'ctrl+s', label: 'Saved' },
+  enter: { key: 'enter', label: 'Pressed Enter' },
+  'press enter': { key: 'enter', label: 'Pressed Enter' },
+  escape: { key: 'escape', label: 'Pressed Escape' },
+  'switch window': { key: 'alt+tab', label: 'Switched window' },
+  'next window': { key: 'alt+tab', label: 'Switched window' },
+  'minimize window': { key: 'win+down', label: 'Minimized window' },
+  minimize: { key: 'win+down', label: 'Minimized window' },
+  'maximize window': { key: 'win+up', label: 'Maximized window' },
+  maximize: { key: 'win+up', label: 'Maximized window' },
+  'show desktop': { key: 'win+d', label: 'Toggled desktop' },
+  'close window': { key: 'alt+f4', label: 'Closed window' },
+};
+
+async function fetchFirstYouTubeVideoUrl(query: string): Promise<string | null> {
+  try {
+    const searchUrl = `https://www.youtube.com/results?search_query=${encodeURIComponent(query)}`;
+    const res = await fetch(searchUrl, {
+      headers: {
+        'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36',
+        'Accept-Language': 'en-US,en;q=0.9',
+      },
+      signal: AbortSignal.timeout(4500),
+    });
+    if (!res.ok) return null;
+    const html = await res.text();
+    // Match videoRenderer videoId (11-char ID) inside YouTube's initial results payload
+    const match = /"videoRenderer":\{"videoId":"([A-Za-z0-9_-]{11})"/.exec(html);
+    if (match?.[1]) {
+      return `https://www.youtube.com/watch?v=${match[1]}&autoplay=1`;
+    }
+    const fallback = /"videoId":"([A-Za-z0-9_-]{11})"/.exec(html);
+    return fallback?.[1] ? `https://www.youtube.com/watch?v=${fallback[1]}&autoplay=1` : null;
+  } catch {
+    return null;
+  }
+}
 
 export class LocalAssistant {
   private readonly timers = new Set<NodeJS.Timeout>();
   private readonly userHome: string;
   private readonly ollamaUrl: string;
+  private readonly resolveYouTubeVideo: (query: string) => Promise<string | null>;
 
   constructor(private readonly deps: LocalAssistantDeps) {
     this.userHome = deps.userHome ?? os.homedir();
     this.ollamaUrl = deps.ollamaUrl ?? 'http://127.0.0.1:11434';
+    this.resolveYouTubeVideo = deps.resolveYouTubeVideo ?? fetchFirstYouTubeVideoUrl;
   }
 
   private respond(title: string, message: string, level: LogLevel = 'info', speak = true): LocalCommandResult {
@@ -126,7 +209,6 @@ export class LocalAssistant {
       return known[clean];
     }
 
-    // Look for a matching folder inside Desktop, Documents, Downloads, or Home
     const roots = [known.desktop, known.documents, known.downloads, this.userHome];
     for (const root of roots) {
       if (!fs.existsSync(root)) continue;
@@ -147,7 +229,7 @@ export class LocalAssistant {
 
   private async tryOllama(prompt: string): Promise<string | null> {
     const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 3500);
+    const timer = setTimeout(() => controller.abort(), 3000);
     try {
       const tagsRes = await fetch(`${this.ollamaUrl}/api/tags`, { signal: controller.signal });
       if (!tagsRes.ok) return null;
@@ -181,40 +263,59 @@ export class LocalAssistant {
   }
 
   async run(rawText: string, source: 'phone' | 'desktop'): Promise<LocalCommandResult> {
-    const text = rawText.replace(/^(?:hey\s+navi|ok\s+navi|navi)[,:\s]+/i, '').trim();
+    const text = rawText
+      .replace(/^(?:hey\s+navi|ok\s+navi|hi\s+navi|navi)[,:\s]+/i, '')
+      .replace(/\s+(?:please|for me)[.!?]*$/i, '')
+      .replace(/[.!?]+$/, '')
+      .trim();
     if (!text) return { ok: false, message: 'Empty command.' };
 
     const lower = text.toLowerCase();
     const tag = source === 'phone' ? '[Phone]' : '[Desktop]';
 
+    // Instant 1-phrase desktop/browser/media actions (respecting read-only toggle!)
+    if (lower in QUICK_KEYS) {
+      const act = QUICK_KEYS[lower];
+      const ok = await this.deps.dispatchDesktop('press_key', { key: act.key });
+      this.deps.onLabel(act.label);
+      return { ok, message: act.label };
+    }
+
+    // Smooth scrolling (Windows wheel notch = 120 units)
+    if (/^scroll\s+down$/.test(lower) || lower === 'scroll don') {
+      const ok = await this.deps.dispatchDesktop('skydive_scroll', { dx: 0, dy: -600 });
+      this.deps.onLabel('Scrolled down');
+      return { ok, message: 'Scrolled down' };
+    }
+    if (/^scroll\s+up$/.test(lower)) {
+      const ok = await this.deps.dispatchDesktop('skydive_scroll', { dx: 0, dy: 600 });
+      this.deps.onLabel('Scrolled up');
+      return { ok, message: 'Scrolled up' };
+    }
+
     // Conversational greetings & identity
-    if (/^(hi|hello|hey|yo|good morning|good afternoon|good evening|hlo|helo)[!.\s]*$/.test(lower)) {
-      return this.respond(
-        'Navi',
-        'Hi! I am Navi, your local desktop and phone assistant. Try saying "open youtube", "open navi folder", "what time is it", or "help".',
-      );
+    if (/^(hi|hello|hey|yo|good morning|good afternoon|good evening|hlo|helo)$/.test(lower)) {
+      return this.respond('Navi', 'Hi! I am Navi. Try "play ...", "scroll down", "new tab", "open navi folder", or "help".');
     }
     if (/how are you|how's it going/.test(lower)) {
-      return this.respond('Navi', "I'm ready to help! What should we open or work on?");
+      return this.respond('Navi', "I'm ready to help! What should we do?");
     }
     if (/who are you|what is your name|what are you/.test(lower)) {
-      return this.respond(
-        'Navi',
-        'I am Navi — your open-source assistant for desktop and phone. No sign-in required.',
-      );
+      return this.respond('Navi', 'I am Navi — your open-source desktop and phone assistant.');
     }
     if (/thank(s| you)/.test(lower)) {
-      return this.respond('Navi', "You're welcome! Let me know if you need anything else.");
+      return this.respond('Navi', "You're welcome!");
     }
 
     // Time & date
     if (/what(?:'s| is)?(?: the)? time|current time|^time$/.test(lower)) {
-      const now = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
-      return this.respond('Navi', `It is ${now}.`);
+      return this.respond('Navi', `It is ${new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}.`);
     }
     if (/what(?:'s| is)?(?: the)? (?:date|day)|today(?:'s)? date|^date$/.test(lower)) {
-      const today = new Date().toLocaleDateString([], { weekday: 'long', month: 'long', day: 'numeric', year: 'numeric' });
-      return this.respond('Navi', `Today is ${today}.`);
+      return this.respond(
+        'Navi',
+        `Today is ${new Date().toLocaleDateString([], { weekday: 'long', month: 'long', day: 'numeric', year: 'numeric' })}.`,
+      );
     }
 
     // System info
@@ -232,7 +333,7 @@ export class LocalAssistant {
       return this.respond('Navi Status', this.deps.getStatusSummary());
     }
 
-    if (lower === 'screenshot' || lower === 'preview' || lower === 'refresh') {
+    if (lower === 'screenshot' || lower === 'preview' || lower === 'refresh' || lower === 'refresh preview') {
       await this.deps.refreshPreview();
       return this.respond(`${tag} Preview`, 'Desktop preview refreshed and sent to phone.');
     }
@@ -279,17 +380,31 @@ export class LocalAssistant {
       return this.respond(`${tag} Timer started`, `Timer set for ${label}.`);
     }
 
-    // Play on YouTube
+    // Find on page (Ctrl+F + type query)
+    const findMatch = /^find\s+(.+)$/i.exec(text);
+    if (findMatch) {
+      const q = findMatch[1].trim();
+      await this.deps.dispatchDesktop('press_key', { key: 'ctrl+f' });
+      const ok = await this.deps.dispatchDesktop('type_text', { text: q });
+      return { ok, message: `Searching page for "${q}"` };
+    }
+
+    // Play on YouTube — auto-resolves the #1 video so it plays directly!
     const playMatch = /^play\s+(.+)$/i.exec(text);
     if (playMatch) {
       const q = playMatch[1].trim();
-      const url = `https://www.youtube.com/results?search_query=${encodeURIComponent(q)}`;
-      await this.deps.openExternal(url);
+      const watchUrl = await this.resolveYouTubeVideo(q);
+      if (watchUrl) {
+        await this.deps.openExternal(watchUrl);
+        return this.respond(`${tag} Playing`, `Playing ${q} on YouTube.`);
+      }
+      const searchUrl = `https://www.youtube.com/results?search_query=${encodeURIComponent(q)}`;
+      await this.deps.openExternal(searchUrl);
       return this.respond(`${tag} YouTube`, `Searching YouTube for ${q}.`);
     }
 
     // Web search
-    const searchMatch = /^(?:search|google|find)\s+(?:for\s+)?(.+)$/i.exec(text);
+    const searchMatch = /^(?:search|google)\s+(?:for\s+)?(.+)$/i.exec(text);
     if (searchMatch) {
       const q = searchMatch[1].trim();
       const url = `https://www.google.com/search?q=${encodeURIComponent(q)}`;
@@ -332,12 +447,10 @@ export class LocalAssistant {
         return this.respond(`${tag} Opened ${key}`, `Opening ${key}.`);
       }
 
-      // Reject shell metacharacters before resolving folders/URLs
       if (/[;&|`$<>]/.test(rawTarget)) {
         return this.respond('Navi', `Refused unsafe target: ${rawTarget}`, 'warn');
       }
 
-      // Check local folders (e.g., "open navi folder", "open desktop", "open downloads")
       const folderPath = this.resolveFolder(rawTarget);
       if (folderPath) {
         if (this.deps.openPath) {
@@ -349,14 +462,13 @@ export class LocalAssistant {
         return this.respond(`${tag} Opened folder`, `Opening folder ${folderPath}`);
       }
 
-      // Domain-like target
       if (/^[a-z0-9-]+(\.[a-z0-9-]+)+(\/.*)?$/i.test(rawTarget)) {
         const url = `https://${rawTarget}`;
         await this.deps.openExternal(url);
         return this.respond(`${tag} Opened URL`, `Opening ${rawTarget}`);
       }
 
-      return this.respond('Navi', `I couldn't find an app, folder, or site called "${rawTarget}".`, 'warn');
+      return this.respond('Navi', `I couldn't find "${rawTarget}".`, 'warn');
     }
 
     // Direct desktop automation commands (still gated by read-only mode in DesktopAdapter!)
@@ -380,27 +492,25 @@ export class LocalAssistant {
       return { ok, message: ok ? `Processed ${button} click` : 'Click failed' };
     }
 
-    const typeMatch = /^type\s+(.+)$/i.exec(text);
+    const typeMatch = /^(?:type|write)\s+(.+)$/i.exec(text);
     if (typeMatch) {
       const ok = await this.deps.dispatchDesktop('type_text', { text: typeMatch[1] });
-      return { ok, message: ok ? 'Processed text input' : 'Type failed' };
+      return { ok, message: ok ? 'Typed text' : 'Type failed' };
     }
 
     const keyMatch = /^key\s+([a-z0-9_+]+)$/i.exec(text);
     if (keyMatch) {
       const ok = await this.deps.dispatchDesktop('press_key', { key: keyMatch[1] });
-      return { ok, message: ok ? `Processed key ${keyMatch[1]}` : 'Key failed' };
+      return { ok, message: ok ? `Pressed ${keyMatch[1]}` : 'Key failed' };
     }
 
     const scrollMatch = /^scroll\s+(-?\d+)$/i.exec(text);
     if (scrollMatch) {
       const ok = await this.deps.dispatchDesktop('skydive_scroll', {
-        x: 640,
-        y: 360,
         dx: 0,
         dy: Number(scrollMatch[1]),
       });
-      return { ok, message: ok ? 'Processed scroll' : 'Scroll failed' };
+      return { ok, message: ok ? 'Scrolled' : 'Scroll failed' };
     }
 
     // Optional local AI via Ollama (100% offline, zero sign-in)
@@ -411,7 +521,7 @@ export class LocalAssistant {
 
     return this.respond(
       'Navi',
-      `I heard "${text}". Type "help" for built-in commands, or start Ollama locally for open-ended AI answers.`,
+      `I heard "${text}". Say "help" for actions like play, scroll down, new tab, or copy.`,
       'info',
       true,
     );

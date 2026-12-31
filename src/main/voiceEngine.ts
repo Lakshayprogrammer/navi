@@ -12,7 +12,7 @@ $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName System.Speech
 
 $synth = New-Object System.Speech.Synthesis.SpeechSynthesizer
-$synth.Rate = 0
+$synth.Rate = 1
 $synth.Volume = 95
 
 $engine = $null
@@ -24,25 +24,80 @@ try {
     [Console]::Out.WriteLine('ERROR:No Windows Speech recognizer installed')
     exit 1
   }
+
   $engine = New-Object System.Speech.Recognition.SpeechRecognitionEngine($recInfo)
   $engine.SetInputToDefaultAudioDevice()
+  $engine.EndSilenceTimeout = [TimeSpan]::FromMilliseconds(650)
+  $engine.EndSilenceTimeoutAmbiguous = [TimeSpan]::FromMilliseconds(800)
+  $engine.BabbleTimeout = [TimeSpan]::FromSeconds(6)
+
+  # High-accuracy command grammar loaded BEFORE dictation so common actions snap accurately!
+  $phrases = New-Object System.Speech.Recognition.Choices
+  $cmdList = @(
+    'hello', 'hi navi', 'hey navi', 'thank you', 'help', 'status',
+    'what time is it', 'what date is it', 'screenshot', 'refresh preview',
+    'scroll down', 'scroll up', 'page down', 'page up', 'go to top', 'go to bottom',
+    'pause', 'resume', 'pause video', 'resume video', 'play pause',
+    'next song', 'next video', 'previous song', 'previous video',
+    'volume up', 'volume down', 'mute audio', 'unmute audio', 'louder', 'quieter',
+    'fullscreen', 'exit fullscreen',
+    'new tab', 'close tab', 'next tab', 'previous tab', 'refresh page', 'reload',
+    'go back', 'go forward', 'address bar',
+    'copy', 'paste', 'cut', 'undo', 'redo', 'select all', 'save', 'press enter', 'enter', 'escape',
+    'switch window', 'minimize window', 'maximize window', 'show desktop', 'close window',
+    'open youtube', 'open github', 'open gmail', 'open google', 'open chatgpt',
+    'open whatsapp', 'open notepad', 'open calculator', 'open explorer',
+    'open downloads', 'open desktop', 'open documents', 'open navi folder',
+    'open settings', 'open chrome', 'open edge', 'open code', 'open terminal',
+    'notes', 'list notes', 'clear notes'
+  )
+  foreach ($p in $cmdList) { $phrases.Add($p) }
+  $cmdBuilder = New-Object System.Speech.Recognition.GrammarBuilder
+  $cmdBuilder.Culture = $recInfo.Culture
+  $cmdBuilder.Append($phrases)
+  $cmdGrammar = New-Object System.Speech.Recognition.Grammar($cmdBuilder)
+  $cmdGrammar.Name = 'NaviCommands'
+  $cmdGrammar.Weight = 1.0
+  $cmdGrammar.Priority = 10
+  $engine.LoadGrammar($cmdGrammar)
+
   $dictation = New-Object System.Speech.Recognition.DictationGrammar
+  $dictation.Name = 'Dictation'
+  $dictation.Weight = 0.6
   $engine.LoadGrammar($dictation)
-  $engine.EndSilenceTimeout = [TimeSpan]::FromMilliseconds(900)
-  $engine.BabbleTimeout = [TimeSpan]::FromSeconds(8)
 
   $listening = $false
-  $speaking = $false
+  $wantListening = $false
+  $isSpeaking = $false
 
   Register-ObjectEvent -InputObject $engine -EventName SpeechRecognized -Action {
+    if ($isSpeaking) { return }
     $res = $Event.SourceEventArgs.Result
-    if ($null -ne $res -and -not [string]::IsNullOrWhiteSpace($res.Text)) {
-      $obj = @{ type = 'heard'; text = $res.Text; confidence = [Math]::Round($res.Confidence, 3) } | ConvertTo-Json -Compress
-      [Console]::Out.WriteLine($obj)
-    }
+    if ($null -eq $res -or [string]::IsNullOrWhiteSpace($res.Text)) { return }
+    $gName = if ($res.Grammar) { $res.Grammar.Name } else { '' }
+    $minConf = if ($gName -eq 'NaviCommands') { 0.30 } else { 0.42 }
+    if ($res.Confidence -lt $minConf) { return }
+    $clean = $res.Text.Trim().TrimEnd('.', '?', '!')
+    if (-not $clean) { return }
+    $obj = @{
+      type = 'heard'
+      text = $clean
+      confidence = [Math]::Round($res.Confidence, 3)
+      grammar = $gName
+    } | ConvertTo-Json -Compress
+    [Console]::Out.WriteLine($obj)
   } | Out-Null
 
   Register-ObjectEvent -InputObject $synth -EventName SpeakCompleted -Action {
+    $isSpeaking = $false
+    # Resume listening after brief echo settle
+    if ($wantListening -and -not $listening) {
+      Start-Sleep -Milliseconds 180
+      try {
+        $engine.RecognizeAsync([System.Speech.Recognition.RecognizeMode]::Multiple)
+        $listening = $true
+      } catch {}
+    }
     [Console]::Out.WriteLine('{"type":"spoke"}')
   } | Out-Null
 
@@ -55,13 +110,15 @@ try {
       $cmd = $line | ConvertFrom-Json
       switch ($cmd.op) {
         'start' {
-          if (-not $listening) {
+          $wantListening = $true
+          if (-not $listening -and -not $isSpeaking) {
             $engine.RecognizeAsync([System.Speech.Recognition.RecognizeMode]::Multiple)
             $listening = $true
           }
           [Console]::Out.WriteLine('{"type":"status","state":"listening"}')
         }
         'stop' {
+          $wantListening = $false
           if ($listening) {
             $engine.RecognizeAsyncCancel()
             $listening = $false
@@ -71,12 +128,19 @@ try {
         'speak' {
           $msg = [string]$cmd.text
           if (-not [string]::IsNullOrWhiteSpace($msg)) {
+            # Pause mic while Navi speaks so it never triggers itself!
+            if ($listening) {
+              try { $engine.RecognizeAsyncCancel() } catch {}
+              $listening = $false
+            }
+            $isSpeaking = $true
             $synth.SpeakAsyncCancelAll()
             $synth.SpeakAsync($msg) | Out-Null
           }
         }
         'quiet' {
           $synth.SpeakAsyncCancelAll()
+          $isSpeaking = $false
         }
       }
     } catch {
@@ -160,7 +224,6 @@ export class WindowsVoiceEngine {
               text?: string;
               confidence?: number;
               state?: string;
-              recognizer?: string;
               message?: string;
             };
             if (msg.type === 'ready') {
@@ -188,7 +251,6 @@ export class WindowsVoiceEngine {
         done(false);
       });
 
-      // Encode script as single-line invoke via Base64 isn't needed with stdin `-Command -`
       child.stdin.write(`${VOICE_SCRIPT}\n`);
     });
 
@@ -221,7 +283,7 @@ export class WindowsVoiceEngine {
 
   async speak(text: string): Promise<void> {
     if (!this.speakEnabled) return;
-    const clean = text.replace(/\s+/g, ' ').trim().slice(0, 320);
+    const clean = text.replace(/\s+/g, ' ').trim().slice(0, 260);
     if (!clean) return;
     const ok = await this.ensureStarted();
     if (!ok) return;
