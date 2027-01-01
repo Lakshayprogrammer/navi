@@ -1235,15 +1235,21 @@ function startWakeWord(): void {
           const rest = (wakeMatch[1] ?? '').trim();
           playWakeChime();
           if (rest) {
-            wakeAwaitingCmdUntil = now + 20_000; // keep conversation open for 20s!
-            setAllMoods('acting', 1800, 'listening');
+            setAllMoods('acting', 1800, 'idle');
             localLog('info', '[Hello Navi]', rest);
             void sendCommand({ text: rest });
           } else {
-            wakeAwaitingCmdUntil = now + 20_000;
-            setAllMoods('listening', 20_000, 'listening');
-            localLog('info', '[Hello Navi]', 'Listening — keep talking for 20s…');
-            speak('Yes? I am listening.');
+            // Strict 5-second command listening window; turns off if nothing is heard!
+            wakeAwaitingCmdUntil = now + 5000;
+            setAllMoods('listening', 5000, 'idle');
+            localLog('info', '[Hello Navi]', 'Listening for 5 seconds…');
+            speak('Yes?');
+            window.setTimeout(() => {
+              if (wakeAwaitingCmdUntil > 0 && Date.now() >= wakeAwaitingCmdUntil) {
+                wakeAwaitingCmdUntil = 0;
+                if (!settings.liveTalk) setAllMoods('idle');
+              }
+            }, 5200);
           }
         }
       }

@@ -879,6 +879,16 @@ app.whenReady().then(() => {
         emitLog('warn', 'Voice engine error', detail);
       }
     },
+    onWakeState: (awake, seconds) => {
+      if (awake) {
+        pushOverlayState({ visible: true, label: `Awake — Listening (${seconds ?? 5}s)…`, labelTs: Date.now() });
+        mainWindow?.webContents.send('event:voiceStatus', { status: 'listening', detail: `Awake (${seconds ?? 5}s) — speak command` });
+        naviHub?.broadcast({ type: 'hearing', text: `Listening (${seconds ?? 5}s)…` });
+      } else {
+        pushOverlayState({ visible: true, label: 'Say "Hello Navi"', labelTs: Date.now() });
+        mainWindow?.webContents.send('event:voiceStatus', { status: 'idle', detail: 'Say "Hello Navi", "Hay Navi", or "Navi"' });
+      }
+    },
     onHearing: (partial) => {
       pushOverlayState({ visible: true, label: `Hearing: ${partial}`, labelTs: Date.now() });
       naviHub?.broadcast({ type: 'hearing', text: partial });

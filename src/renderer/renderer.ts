@@ -1003,9 +1003,9 @@ api.onSetMuted((nextMuted) => {
 });
 api.onVoiceStatus(({ status, detail }) => {
   if (currentMode === 'local' && sessionState === 'active') {
-    if (status === 'listening') setMascotMood('listening', detail || 'Listening for voice…');
+    if (status === 'listening') setMascotMood('listening', detail || 'Listening (5s)…');
     else if (status === 'error') setMascotMood('error', detail || 'Voice error', 2800);
-    else setMascotMood(muted ? 'muted' : 'idle');
+    else setMascotMood(muted ? 'muted' : 'idle', muted ? 'Mic is muted — click button to unmute' : (detail || 'Say "Hello Navi", "Hay Navi", or "Navi"'));
   }
 });
 api.onDevicesChanged(renderDevices);

@@ -2,6 +2,7 @@ import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
 
 export interface VoiceCallbacks {
   onStatus: (status: 'idle' | 'listening' | 'error', detail?: string) => void;
+  onWakeState?: (awake: boolean, seconds?: number) => void;
   onHearing?: (partial: string) => void;
   onTranscript: (text: string, confidence: number) => void;
 }
@@ -25,12 +26,20 @@ public class NaviVoiceHost : IDisposable
     private readonly object _sync = new object();
     private readonly SpeechRecognitionEngine _engine;
     private readonly SpeechSynthesizer _synth;
+    private Grammar _wakeGrammar;
+    private Grammar _cmdGrammar;
+    private Grammar _ocGrammar;
+    private Grammar _dictationGrammar;
     private Grammar _customGrammar;
+    private Timer _awakeTimer;
     private bool _listening;
     private bool _wantListening;
     private bool _isSpeaking;
+    private bool _awake;
+    private bool _wakeAfterSpeak;
     private bool _disposed;
     private readonly System.Globalization.CultureInfo _culture;
+    private const int WAKE_WINDOW_MS = 5000;
 
     public NaviVoiceHost()
     {
@@ -70,11 +79,25 @@ public class NaviVoiceHost : IDisposable
 
     private void LoadBaseGrammars()
     {
+        // Stage 1: ALWAYS-ON Wake grammar (eliminates false background triggers!)
+        var wakePhrases = new Choices(new[]
+        {
+            "hello navi", "hay navi", "hey navi", "ok navi", "okay navi", "hi navi", "yo navi", "navi",
+            "hello navi open browser", "hay navi open browser", "hey navi open browser",
+            "hello navi open chrome", "hay navi open chrome", "hey navi open chrome",
+            "hello navi open youtube", "hay navi open youtube", "hey navi open youtube",
+            "hello navi open settings", "hay navi open settings", "hey navi open settings",
+            "hello navi open gmail", "hay navi open gmail", "hey navi open gmail",
+            "hello navi open notepad", "hay navi open notepad", "hey navi open notepad",
+            "hello navi close tab", "hay navi close tab", "hello navi pause", "hello navi resume"
+        });
+        var wakeBuilder = new GrammarBuilder(wakePhrases) { Culture = _culture };
+        _wakeGrammar = new Grammar(wakeBuilder) { Name = "NaviWake", Weight = 1.0f, Priority = 20 };
+        _engine.LoadGrammar(_wakeGrammar);
+
+        // Stage 2: Command grammars — enabled ONLY during the 5-second awake window!
         var cmdList = new[]
         {
-            "navi", "hey navi", "hay navi", "ok navi", "okay navi", "hello navi", "hi navi",
-            "yo navi", "listen navi", "wake up navi", "good morning navi", "good afternoon navi", "good evening navi",
-            "are you there", "are you there navi",
             "hello", "hi", "hey", "thank you", "thanks", "help", "status", "tasks", "skills",
             "what time is it", "what date is it", "what is on my screen", "screenshot", "refresh preview",
             "scroll down", "scroll up", "page down", "page up", "go to top", "go to bottom",
@@ -94,15 +117,10 @@ public class NaviVoiceHost : IDisposable
         };
         var phrases = new Choices(cmdList);
         var cmdBuilder = new GrammarBuilder(phrases) { Culture = _culture };
-        var cmdGrammar = new Grammar(cmdBuilder) { Name = "NaviCommands", Weight = 1.0f, Priority = 12 };
-        _engine.LoadGrammar(cmdGrammar);
+        _cmdGrammar = new Grammar(cmdBuilder) { Name = "NaviCommands", Weight = 1.0f, Priority = 12, Enabled = false };
+        _engine.LoadGrammar(_cmdGrammar);
 
-        var verbs = new Choices(new[]
-        {
-            "open", "launch", "start", "go to", "close", "quit", "exit",
-            "hay navi open", "hey navi open", "ok navi open", "hello navi open",
-            "hay navi close", "hey navi close", "ok navi close", "hello navi close"
-        });
+        var verbs = new Choices(new[] { "open", "launch", "start", "go to", "close", "quit", "exit" });
         var targets = new Choices(new[]
         {
             "youtube", "github", "gmail", "mail", "email", "inbox", "outlook", "google", "chatgpt",
@@ -120,11 +138,57 @@ public class NaviVoiceHost : IDisposable
         var ocBuilder = new GrammarBuilder { Culture = _culture };
         ocBuilder.Append(verbs);
         ocBuilder.Append(targets);
-        var ocGrammar = new Grammar(ocBuilder) { Name = "NaviOpenClose", Weight = 1.0f, Priority = 11 };
-        _engine.LoadGrammar(ocGrammar);
+        _ocGrammar = new Grammar(ocBuilder) { Name = "NaviOpenClose", Weight = 1.0f, Priority = 11, Enabled = false };
+        _engine.LoadGrammar(_ocGrammar);
 
-        var dictation = new DictationGrammar { Name = "Dictation", Weight = 0.65f };
-        _engine.LoadGrammar(dictation);
+        _dictationGrammar = new DictationGrammar { Name = "Dictation", Weight = 0.6f, Enabled = false };
+        _engine.LoadGrammar(_dictationGrammar);
+    }
+
+    private void SetAwakeGrammars(bool awake)
+    {
+        try
+        {
+            _cmdGrammar.Enabled = awake;
+            _ocGrammar.Enabled = awake;
+            _dictationGrammar.Enabled = awake;
+            if (_customGrammar != null) _customGrammar.Enabled = awake;
+        }
+        catch { }
+    }
+
+    private void EnterAwakeWindow(bool startTimer)
+    {
+        lock (_sync)
+        {
+            _awake = true;
+            SetAwakeGrammars(true);
+            if (_awakeTimer != null) { _awakeTimer.Dispose(); _awakeTimer = null; }
+            if (startTimer)
+            {
+                _awakeTimer = new Timer(_ => ExitAwakeWindow(true), null, WAKE_WINDOW_MS, Timeout.Infinite);
+            }
+        }
+        Emit("{\"type\":\"wake\",\"active\":true,\"seconds\":5}");
+    }
+
+    private void ExitAwakeWindow(bool notify)
+    {
+        bool changed = false;
+        lock (_sync)
+        {
+            if (_awakeTimer != null) { _awakeTimer.Dispose(); _awakeTimer = null; }
+            if (_awake)
+            {
+                _awake = false;
+                SetAwakeGrammars(false);
+                changed = true;
+            }
+        }
+        if (changed && notify)
+        {
+            Emit("{\"type\":\"wake\",\"active\":false}");
+        }
     }
 
     private static string Escape(string s)
@@ -159,23 +223,64 @@ public class NaviVoiceHost : IDisposable
 
     private void OnHypothesized(object sender, SpeechHypothesizedEventArgs e)
     {
-        lock (_sync) { if (_isSpeaking || _disposed) return; }
+        bool show = false;
+        lock (_sync) { show = !_isSpeaking && !_disposed && _awake; }
+        if (!show) return;
         if (e.Result == null || string.IsNullOrWhiteSpace(e.Result.Text)) return;
         Emit("{\"type\":\"hearing\",\"text\":\"" + Escape(e.Result.Text.Trim()) + "\"}");
     }
 
     private void OnRecognized(object sender, SpeechRecognizedEventArgs e)
     {
-        lock (_sync) { if (_isSpeaking || _disposed) return; }
+        bool awakeNow;
+        lock (_sync)
+        {
+            if (_isSpeaking || _disposed) return;
+            awakeNow = _awake;
+        }
         var res = e.Result;
         if (res == null || string.IsNullOrWhiteSpace(res.Text)) return;
         var gName = res.Grammar != null ? res.Grammar.Name : "";
-        var minConf = (gName == "NaviCommands" || gName == "NaviOpenClose") ? 0.30f : 0.38f;
-        if (res.Confidence < minConf) return;
         var clean = res.Text.Trim().TrimEnd('.', '?', '!');
         if (clean.Length == 0) return;
-        var conf = Math.Round(res.Confidence, 3).ToString(System.Globalization.CultureInfo.InvariantCulture);
-        Emit("{\"type\":\"heard\",\"text\":\"" + Escape(clean) + "\",\"confidence\":" + conf + ",\"grammar\":\"" + Escape(gName) + "\"}");
+
+        // Stage 1: Wake-only gating when sleeping!
+        if (!awakeNow)
+        {
+            if (gName != "NaviWake" || res.Confidence < 0.52f) return;
+            var lower = clean.ToLowerInvariant();
+            var isBareWake = lower == "navi" || lower == "hello navi" || lower == "hay navi" ||
+                             lower == "hey navi" || lower == "ok navi" || lower == "okay navi" ||
+                             lower == "hi navi" || lower == "yo navi";
+            var conf = Math.Round(res.Confidence, 3).ToString(System.Globalization.CultureInfo.InvariantCulture);
+            if (isBareWake)
+            {
+                lock (_sync) { _wakeAfterSpeak = true; }
+                EnterAwakeWindow(false);
+                Emit("{\"type\":\"heard\",\"text\":\"" + Escape(clean) + "\",\"confidence\":" + conf + ",\"grammar\":\"NaviWake\"}");
+                return;
+            }
+            // Inline wake + command (e.g. "hay navi open browser") — run right away, stay in sleep afterward!
+            Emit("{\"type\":\"heard\",\"text\":\"" + Escape(clean) + "\",\"confidence\":" + conf + ",\"grammar\":\"NaviWake\"}");
+            return;
+        }
+
+        // Stage 2: Awake for 5s — higher confidence threshold rejects background noise!
+        var minConf = (gName == "NaviCommands" || gName == "NaviOpenClose" || gName == "NaviWake") ? 0.45f : 0.52f;
+        if (res.Confidence < minConf) return;
+
+        var cLower = clean.ToLowerInvariant();
+        if (cLower == "navi" || cLower == "hello navi" || cLower == "hay navi" || cLower == "hey navi")
+        {
+            // Refresh the 5-second window
+            EnterAwakeWindow(true);
+            return;
+        }
+
+        // Command received — close the 5s window and return to wake-only standby!
+        ExitAwakeWindow(true);
+        var cVal = Math.Round(res.Confidence, 3).ToString(System.Globalization.CultureInfo.InvariantCulture);
+        Emit("{\"type\":\"heard\",\"text\":\"" + Escape(clean) + "\",\"confidence\":" + cVal + ",\"grammar\":\"" + Escape(gName) + "\"}");
     }
 
     private void OnRecognizeCompleted(object sender, RecognizeCompletedEventArgs e)
@@ -199,17 +304,25 @@ public class NaviVoiceHost : IDisposable
     private void OnSpeakCompleted(object sender, SpeakCompletedEventArgs e)
     {
         bool shouldRestart = false;
+        bool openWakeWindow = false;
         lock (_sync)
         {
             _isSpeaking = false;
             shouldRestart = !_disposed && _wantListening && !_listening;
+            openWakeWindow = _wakeAfterSpeak && !_disposed && _wantListening;
+            _wakeAfterSpeak = false;
         }
         Emit("{\"type\":\"spoke\"}");
+        if (openWakeWindow)
+        {
+            // Start the 5-second command countdown AFTER Navi finishes saying "Yes, I'm listening!"
+            EnterAwakeWindow(true);
+        }
         if (shouldRestart)
         {
             ThreadPool.QueueUserWorkItem(_ =>
             {
-                Thread.Sleep(220);
+                Thread.Sleep(200);
                 StartInternal();
             });
         }
@@ -314,7 +427,7 @@ public class NaviVoiceHost : IDisposable
             {
                 var ch = new Choices(valid.ToArray());
                 var cb = new GrammarBuilder(ch) { Culture = _culture };
-                _customGrammar = new Grammar(cb) { Name = "NaviCommands", Weight = 1.0f, Priority = 14 };
+                _customGrammar = new Grammar(cb) { Name = "NaviCommands", Weight = 1.0f, Priority = 14, Enabled = _awake };
                 _engine.LoadGrammar(_customGrammar);
             }
         }
@@ -327,6 +440,7 @@ public class NaviVoiceHost : IDisposable
             if (_disposed) return;
             _disposed = true;
             _wantListening = false;
+            if (_awakeTimer != null) { _awakeTimer.Dispose(); _awakeTimer = null; }
         }
         try { _engine.RecognizeAsyncCancel(); } catch { }
         try { _synth.SpeakAsyncCancelAll(); } catch { }
@@ -430,6 +544,8 @@ export class WindowsVoiceEngine {
               text?: string;
               confidence?: number;
               state?: string;
+              active?: boolean;
+              seconds?: number;
               message?: string;
             };
             if (msg.type === 'ready') {
@@ -440,6 +556,8 @@ export class WindowsVoiceEngine {
             } else if (msg.type === 'status') {
               this.listening = msg.state === 'listening';
               this.callbacks.onStatus(this.listening ? 'listening' : 'idle');
+            } else if (msg.type === 'wake') {
+              this.callbacks.onWakeState?.(Boolean(msg.active), typeof msg.seconds === 'number' ? msg.seconds : undefined);
             } else if (msg.type === 'hearing' && msg.text) {
               this.callbacks.onHearing?.(msg.text);
             } else if (msg.type === 'heard' && msg.text) {
