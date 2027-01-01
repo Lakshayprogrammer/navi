@@ -24,7 +24,7 @@
     "@types/node": "^22.0.0",
     "@types/qrcode": "^1.5.5",
     "@types/ws": "^8.5.14",
-    "electron": "^35.0.0",
+    "electron": "^45.8.3",
     "typescript": "^5.8.0"
   }
 }
