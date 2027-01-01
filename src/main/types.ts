@@ -54,6 +54,11 @@ export interface CursorPayload {
   height: number;
 }
 
+export interface OverlayTheme {
+  accent?: string;
+  mode?: 'dark' | 'light';
+}
+
 export interface OverlayState {
   visible: boolean;
   sessionState: SessionState;
@@ -62,6 +67,7 @@ export interface OverlayState {
   controlEnabled: boolean;
   label: string;
   labelTs: number;
+  theme?: OverlayTheme;
 }
 
 export interface StartSessionRequest {

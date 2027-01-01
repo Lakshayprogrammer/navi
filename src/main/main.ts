@@ -929,6 +929,10 @@ app.whenReady().then(() => {
     onSetSpeak: (enabled) => {
       setSpeakSynced(enabled);
     },
+    onOverlayTheme: (theme) => {
+      pushOverlayState({ visible: true, theme });
+      emitLog('info', 'Overlay appearance updated', theme.mode ? `Mode: ${theme.mode}` : `Accent: ${theme.accent ?? 'default'}`);
+    },
     refreshPreview: refreshDesktopPreview,
     dispatchDesktop: (method, params) => desktopAdapter.dispatch(method, params),
     onLabel: (text) => pushOverlayState({ label: text, labelTs: Date.now() }),
@@ -1010,6 +1014,22 @@ app.whenReady().then(() => {
   });
   if (!registered) {
     emitLog('warn', 'Could not register global shortcut Ctrl+Shift+X');
+  }
+
+  // Skydive-style Windows session shortcut (Ctrl+Shift+Space): bring Navi forward & ready to listen
+  const sessionKeyOk = globalShortcut.register('CommandOrControl+Shift+Space', () => {
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      if (mainWindow.isMinimized()) mainWindow.restore();
+      mainWindow.show();
+      mainWindow.focus();
+    }
+    pushOverlayState({ visible: true, label: 'Navi Ready — say "Hello Navi" or type', labelTs: Date.now() });
+    if (assistantMode === 'local' && sessionState === 'active' && !micMuted) {
+      void voiceEngine?.startListening();
+    }
+  });
+  if (!sessionKeyOk) {
+    emitLog('warn', 'Could not register global shortcut Ctrl+Shift+Space');
   }
 });
 

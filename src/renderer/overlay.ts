@@ -170,6 +170,16 @@ function updateState(state: OverlayState): void {
   pillMode.textContent = isSilent ? 'SILENT' : state.controlEnabled ? 'CTRL' : 'GUIDE';
   pillMode.classList.toggle('live', !isSilent && state.controlEnabled);
   pillMode.classList.toggle('silent', isSilent);
+  pill.classList.toggle('light', state.theme?.mode === 'light');
+  if (state.theme?.accent) {
+    pill.style.borderColor = state.theme.accent;
+    pillMode.style.color = isSilent ? '#fb7185' : state.theme.accent;
+    pillMode.style.borderColor = isSilent ? 'rgba(251, 113, 133, 0.55)' : state.theme.accent;
+  } else {
+    pill.style.borderColor = '';
+    pillMode.style.color = '';
+    pillMode.style.borderColor = '';
+  }
 
   if (state.label) {
     const mood = inferMoodFromText(state.label);

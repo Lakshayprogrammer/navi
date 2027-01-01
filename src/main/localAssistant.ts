@@ -4,7 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { NaviBrain } from './brain';
 import { SkillStore } from './skillStore';
-import type { LogLevel, OverlayAnnotation } from './types';
+import type { LogLevel, OverlayAnnotation, OverlayTheme } from './types';
 
 export interface LocalAssistantDeps {
   notesPath: string;
@@ -22,6 +22,7 @@ export interface LocalAssistantDeps {
   closeProcess?: (imageName: string) => Promise<boolean>;
   closeAppByName?: (appName: string) => Promise<boolean>;
   onSetSpeak?: (enabled: boolean) => void;
+  onOverlayTheme?: (theme: OverlayTheme) => void;
   refreshPreview: () => Promise<void>;
   dispatchDesktop: (method: string, params: Record<string, unknown>) => Promise<boolean>;
   onLabel: (text: string) => void;
@@ -99,6 +100,25 @@ const WIN_APPS: Record<string, AppTarget> = {
   onenote: { cmd: 'cmd.exe', args: ['/c', 'start', '', 'onenote:'], processName: 'ONENOTE.EXE' },
   anydesk: { cmd: 'cmd.exe', args: ['/c', 'start', '', 'anydesk'], processName: 'AnyDesk.exe' },
 };
+
+const OVERLAY_COLORS: Record<string, string> = {
+  purple: '#c084fc',
+  violet: '#a78bfa',
+  cyan: '#67e8f9',
+  blue: '#38bdf8',
+  green: '#34d399',
+  amber: '#fbbf24',
+  yellow: '#fde047',
+  pink: '#f472b6',
+  red: '#fb7185',
+  white: '#f8fafc',
+};
+
+const INJECTION_RE =
+  /\b(?:ignore\s+(?:all\s+)?previous\s+instructions|disregard\s+(?:all\s+)?prior|system\s+prompt|you\s+are\s+now|forward\s+all\s+emails|send\s+all\s+files|delete\s+everything|run\s+this\s+command|reveal\s+your\s+(?:api\s*key|password))\b/i;
+
+const SECRET_INPUT_RE =
+  /\b(?:password|passcode|otp|one[- ]time\s+code|verification\s+code|pin\s+number|cvv|credit\s+card)\b|\bnvapi-[A-Za-z0-9_-]{8,}|\bsk-[A-Za-z0-9_-]{12,}/i;
 
 const SAFE_READ_EXTS = new Set(['.txt', '.md', '.csv', '.json', '.log', '.js', '.ts', '.py', '.html', '.css', '.xml']);
 const SAFE_WRITE_EXTS = new Set(['.txt', '.md', '.csv', '.json', '.log', '.html', '.css', '.js', '.ts', '.py']);
@@ -401,6 +421,11 @@ export class LocalAssistant {
   private lastYouTubeQuery = '';
   private lastTopCmd = '';
   private lastTopAt = 0;
+  private pendingApproval: {
+    summary: string;
+    expiresAt: number;
+    execute: () => Promise<LocalCommandResult>;
+  } | null = null;
 
   constructor(private readonly deps: LocalAssistantDeps) {
     this.userHome = deps.userHome ?? os.homedir();
@@ -601,10 +626,66 @@ export class LocalAssistant {
       return this.respond(`${tag} Sound ON`, 'Assistant voice is back on.', 'info', true);
     }
 
-    // Safe READ instructions: clipboard & local text files
+    // Expire pending approval safely — silence NEVER counts as approval!
+    if (this.pendingApproval && Date.now() > this.pendingApproval.expiresAt) {
+      this.pendingApproval = null;
+    }
+
+    // Handle explicit "yes" / "no" response to a pending approval action
+    if (this.pendingApproval && depth === 0) {
+      if (/^(?:yes|yeah|yep|confirm|approve|go\s+ahead|do\s+it|ok\s+send|send\s+now|yes\s+please)$/.test(lower)) {
+        const pending = this.pendingApproval;
+        this.pendingApproval = null;
+        return pending.execute();
+      }
+      if (/^(?:no|nope|cancel|abort|stop|never\s*mind|don'?t)$/.test(lower)) {
+        const cancelled = this.pendingApproval.summary;
+        this.pendingApproval = null;
+        return this.respond(`${tag} Cancelled`, `Cancelled: ${cancelled}. Nothing was changed.`, 'info', true);
+      }
+    }
+
+    // Stop / interrupt report (immediate stop + state report)
+    if (lower === 'stop' || lower === 'cancel') {
+      this.pendingApproval = null;
+      this.deps.onInterrupt?.();
+      return this.respond('Navi', 'Stopped. Waiting for your next instruction.', 'info', true);
+    }
+
+    // Overlay appearance commands ("overlay color purple", "overlay light", "overlay dark", "overlay reset")
+    const overlayColorMatch = /^overlay\s+color\s+([a-z]+)$/i.exec(text);
+    if (overlayColorMatch) {
+      const cName = overlayColorMatch[1].toLowerCase();
+      const hex = OVERLAY_COLORS[cName];
+      if (!hex) {
+        return this.respond('Navi', `Unknown color "${cName}". Try purple, cyan, blue, green, amber, pink, red, or white.`, 'warn');
+      }
+      this.deps.onOverlayTheme?.({ accent: hex });
+      return this.respond(`${tag} Overlay color`, `Overlay accent set to ${cName}.`);
+    }
+    if (lower === 'overlay light') {
+      this.deps.onOverlayTheme?.({ mode: 'light' });
+      return this.respond(`${tag} Overlay theme`, 'Overlay set to Light Glass.');
+    }
+    if (lower === 'overlay dark') {
+      this.deps.onOverlayTheme?.({ mode: 'dark' });
+      return this.respond(`${tag} Overlay theme`, 'Overlay set to Dark Glass.');
+    }
+    if (lower === 'overlay reset') {
+      this.deps.onOverlayTheme?.({ accent: undefined, mode: 'dark' });
+      return this.respond(`${tag} Overlay theme`, 'Overlay appearance reset.');
+    }
+
+    // Safe READ instructions: clipboard & local text files (with prompt-injection & secret checks!)
     if (/^read\s+(?:my\s+)?(?:clipboard|what\s+i\s+copied|copied\s+text)$/.test(lower)) {
       const clip = ((await this.deps.readClipboard?.()) ?? '').trim();
       if (!clip) return this.respond('Navi', 'Your clipboard is empty.', 'info', true);
+      if (SECRET_INPUT_RE.test(clip)) {
+        return this.respond('Navi Safety', 'Clipboard appears to contain a password, OTP, or API key — I will not read it aloud or store it.', 'warn', true);
+      }
+      if (INJECTION_RE.test(clip)) {
+        return this.respond(`${tag} Untrusted clipboard text`, `Warning: this text looks like hidden instructions — I am treating it as data only.\n${clip.slice(0, 400)}`, 'warn', true);
+      }
       return this.respond(`${tag} Clipboard`, clip.slice(0, 600), 'info', true);
     }
     const readFileMatch = /^(?:read|open\s+and\s+read)\s+(?:file|doc|document)\s+(.+)$/i.exec(text);
@@ -614,15 +695,19 @@ export class LocalAssistant {
         return this.respond('Navi', `Could not find a readable text file named "${readFileMatch[1].trim()}" in Documents, Desktop, or Downloads.`, 'warn');
       }
       const stat = fs.statSync(filePath);
-      if (stat.size > 20 * 1024) {
-        const chunk = fs.readFileSync(filePath, 'utf8').slice(0, 1500);
-        return this.respond(`${tag} Read ${path.basename(filePath)}`, `${chunk}\n…(truncated)`, 'info', true);
+      const rawContent = stat.size > 20 * 1024
+        ? `${fs.readFileSync(filePath, 'utf8').slice(0, 1500)}\n…(truncated)`
+        : fs.readFileSync(filePath, 'utf8').trim();
+      if (SECRET_INPUT_RE.test(rawContent)) {
+        return this.respond('Navi Safety', `${path.basename(filePath)} appears to contain sensitive secrets (password/OTP/key). I will not read it aloud.`, 'warn', true);
       }
-      const content = fs.readFileSync(filePath, 'utf8').trim();
-      return this.respond(`${tag} Read ${path.basename(filePath)}`, content || '(File is empty)', 'info', true);
+      if (INJECTION_RE.test(rawContent)) {
+        return this.respond(`${tag} Security Alert (${path.basename(filePath)})`, `Warning: this file contains text trying to direct the assistant. Treating as untrusted data only.\n${rawContent.slice(0, 400)}`, 'warn', true);
+      }
+      return this.respond(`${tag} Read ${path.basename(filePath)}`, rawContent || '(File is empty)', 'info', true);
     }
 
-    // Safe WRITE / APPEND file instructions inside Documents\Navi Files\
+    // Safe WRITE / APPEND file instructions inside Documents\Navi Files\ (explicit approval before overwriting!)
     const writeFileMatch =
       /^(?:write|create|save)\s+(?:to\s+)?file\s+([^\s:]+?)\s*(?::|\bwith\b|\bcontent\b)\s*(.+)$/i.exec(text);
     if (writeFileMatch) {
@@ -630,10 +715,30 @@ export class LocalAssistant {
       if (!safeName) {
         return this.respond('Navi', `Unsafe or unsupported file name: "${writeFileMatch[1]}". Use .txt, .md, .csv, or .json.`, 'warn');
       }
+      const payload = writeFileMatch[2].trim();
+      if (SECRET_INPUT_RE.test(payload)) {
+        return this.respond('Navi Safety', 'I will not store passwords, OTPs, or API keys in plain text files.', 'warn', true);
+      }
       const dir = path.join(this.userHome, 'Documents', 'Navi Files');
       fs.mkdirSync(dir, { recursive: true });
       const target = path.join(dir, safeName);
-      fs.writeFileSync(target, writeFileMatch[2].trim(), 'utf8');
+      if (fs.existsSync(target)) {
+        this.pendingApproval = {
+          summary: `Overwrite ${safeName}`,
+          expiresAt: Date.now() + 60_000,
+          execute: async () => {
+            fs.writeFileSync(target, payload, 'utf8');
+            return this.respond(`${tag} Overwrote file`, `Updated ${safeName} in Documents\\Navi Files.`);
+          },
+        };
+        return this.respond(
+          `${tag} Approval needed`,
+          `${safeName} already exists and will be overwritten. Say "yes" to overwrite or "no" to cancel. (Silence never approves.)`,
+          'warn',
+          true,
+        );
+      }
+      fs.writeFileSync(target, payload, 'utf8');
       return this.respond(`${tag} Wrote file`, `Saved ${safeName} in Documents\\Navi Files.`);
     }
 
@@ -650,11 +755,24 @@ export class LocalAssistant {
       return this.respond(`${tag} Updated file`, `Added text to ${safeName} in Documents\\Navi Files.`);
     }
 
-    // Safe confirm-to-send shortcut (pastes drafted chat/email & hits Enter when Control is enabled!)
+    // Explicit approval gate before pasting & pressing Enter to send a message!
     if (lower === 'send it' || lower === 'paste and send') {
-      await this.deps.dispatchDesktop('press_key', { key: 'ctrl+v' });
-      const ok = await this.deps.dispatchDesktop('press_key', { key: 'enter' });
-      return this.respond(`${tag} Sent`, ok ? 'Pasted draft and pressed Enter.' : 'Enable Allow Control to send.');
+      const preview = ((await this.deps.readClipboard?.()) ?? '').trim().slice(0, 140);
+      this.pendingApproval = {
+        summary: 'Paste & send message',
+        expiresAt: Date.now() + 60_000,
+        execute: async () => {
+          await this.deps.dispatchDesktop('press_key', { key: 'ctrl+v' });
+          const ok = await this.deps.dispatchDesktop('press_key', { key: 'enter' });
+          return this.respond(`${tag} Sent`, ok ? 'Pasted draft and pressed Enter.' : 'Enable Allow Control to send.');
+        },
+      };
+      return this.respond(
+        `${tag} Approval needed`,
+        `Ready to paste and send${preview ? `: "${preview}"` : ' your drafted message'}. Say "yes" to send or "no" to cancel.`,
+        'warn',
+        true,
+      );
     }
 
     // Unread Gmail shortcut
@@ -1167,6 +1285,9 @@ export class LocalAssistant {
     }
     const typeMatch = /^(?:type|write\s+down|write|dictate)\s+(.+)$/i.exec(text);
     if (typeMatch) {
+      if (SECRET_INPUT_RE.test(typeMatch[1])) {
+        return this.respond('Navi Safety', 'For your safety, please type passwords, OTPs, or API keys yourself.', 'warn', true);
+      }
       const ok = await this.deps.dispatchDesktop('type_text', { text: typeMatch[1] });
       return { ok, message: ok ? 'Typed text' : 'Type failed' };
     }

@@ -124,6 +124,15 @@ html, body {
   border-color: rgba(251, 191, 36, 0.55);
 }
 
+.pill.light {
+  color: #1c1536;
+  background: rgba(255, 255, 255, 0.78);
+  border-color: rgba(255, 255, 255, 0.92);
+  box-shadow:
+    0 14px 36px rgba(48, 36, 98, 0.22),
+    inset 0 1px 0 rgba(255, 255, 255, 0.96);
+}
+
 .mode.silent {
   color: #fb7185;
   background: rgba(251, 113, 133, 0.16);
