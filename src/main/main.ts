@@ -909,6 +909,15 @@ app.whenReady().then(() => {
       pushOverlayState({ visible: true, label: `Hearing: ${partial}`, labelTs: Date.now() });
       naviHub?.broadcast({ type: 'hearing', text: partial });
     },
+    onRejected: (heard, confidence) => {
+      const confPct = typeof confidence === 'number' ? ` (${(confidence * 100).toFixed(0)}%)` : '';
+      emitLog(
+        'info',
+        "[Voice] Didn't catch command",
+        heard ? `Closest match: "${heard}"${confPct} — try again` : 'Unclear audio — say it again clearly',
+      );
+      pushOverlayState({ visible: true, label: "Didn't catch that — try again", labelTs: Date.now() });
+    },
     onTranscript: (text, confidence) => {
       emitLog('info', `[Voice] "${text}"`, `confidence ${(confidence * 100).toFixed(0)}%`);
       pushOverlayState({ label: `Heard: ${text}`, labelTs: Date.now() });

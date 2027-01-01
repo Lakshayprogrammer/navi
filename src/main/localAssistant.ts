@@ -1090,6 +1090,9 @@ export class LocalAssistant {
     if (lower in QUICK_KEYS) {
       const act = QUICK_KEYS[lower];
       const ok = await this.deps.dispatchDesktop('press_key', { key: act.key });
+      if (!ok && this.deps.isGuideOnly?.()) {
+        return this.respond('Navi (Guide Mode)', `Turn on Allow Control to run "${act.label}".`, 'warn', true);
+      }
       this.deps.onLabel(act.label);
       return { ok, message: act.label };
     }

@@ -4,6 +4,7 @@ export interface VoiceCallbacks {
   onStatus: (status: 'idle' | 'listening' | 'error', detail?: string) => void;
   onWakeState?: (awake: boolean, seconds?: number) => void;
   onHearing?: (partial: string) => void;
+  onRejected?: (heard?: string, confidence?: number) => void;
   onTranscript: (text: string, confidence: number) => void;
 }
 
@@ -41,6 +42,7 @@ public class NaviVoiceHost : IDisposable
     private readonly System.Globalization.CultureInfo _culture;
     private const int WAKE_WINDOW_MS = 5000;
     private bool _retriedOnce;
+    private string _lastHypothesis = "";
 
     public NaviVoiceHost()
     {
@@ -162,7 +164,7 @@ public class NaviVoiceHost : IDisposable
         _ocGrammar = new Grammar(ocBuilder) { Name = "NaviOpenClose", Weight = 1.0f, Priority = 13, Enabled = false };
         _engine.LoadGrammar(_ocGrammar);
 
-        _dictationGrammar = new DictationGrammar { Name = "Dictation", Weight = 0.52f, Enabled = false };
+        _dictationGrammar = new DictationGrammar { Name = "Dictation", Weight = 0.35f, Enabled = false };
         _engine.LoadGrammar(_dictationGrammar);
     }
 
@@ -196,6 +198,7 @@ public class NaviVoiceHost : IDisposable
         {
             _awake = true;
             _retriedOnce = false;
+            _lastHypothesis = "";
             SetAwakeGrammars(true);
             if (_awakeTimer != null) { _awakeTimer.Dispose(); _awakeTimer = null; }
             if (startTimer)
@@ -224,9 +227,12 @@ public class NaviVoiceHost : IDisposable
     private void OnRejected(object sender, SpeechRecognitionRejectedEventArgs e)
     {
         bool shouldRetry = false;
+        string lastHyp;
         lock (_sync)
         {
             if (_isSpeaking || _disposed || !_awake) return;
+            lastHyp = _lastHypothesis;
+            _lastHypothesis = "";
             if (!_retriedOnce)
             {
                 _retriedOnce = true;
@@ -235,6 +241,7 @@ public class NaviVoiceHost : IDisposable
                 _awakeTimer = new Timer(_ => ExitAwakeWindow(true), null, WAKE_WINDOW_MS, Timeout.Infinite);
             }
         }
+        Emit("{\"type\":\"rejected\",\"heard\":\"" + Escape(lastHyp) + "\"}");
         if (shouldRetry)
         {
             Emit("{\"type\":\"hearing\",\"text\":\"Didn't catch that — say it again (5s)…\"}");
@@ -297,7 +304,9 @@ public class NaviVoiceHost : IDisposable
         if (!show) return;
         PauseAwakeTimerWhileSpeaking();
         if (e.Result == null || string.IsNullOrWhiteSpace(e.Result.Text)) return;
-        Emit("{\"type\":\"hearing\",\"text\":\"" + Escape(e.Result.Text.Trim()) + "\"}");
+        var txt = e.Result.Text.Trim();
+        lock (_sync) { _lastHypothesis = txt; }
+        Emit("{\"type\":\"hearing\",\"text\":\"" + Escape(txt) + "\"}");
     }
 
     private void OnRecognized(object sender, SpeechRecognizedEventArgs e)
@@ -335,9 +344,14 @@ public class NaviVoiceHost : IDisposable
             return;
         }
 
-        // Stage 2: Awake for 5 FULL seconds — smart thresholds + reject stray 1-letter dictation noise like "N"!
-        var minConf = (gName == "NaviCommands" || gName == "NaviOpenClose" || gName == "NaviWake") ? 0.40f : 0.48f;
-        if (res.Confidence < minConf) return;
+        // Stage 2: Awake for 5 FULL seconds — never silently drop structured commands!
+        var minConf = (gName == "NaviCommands" || gName == "NaviOpenClose" || gName == "NaviWake") ? 0.28f : 0.44f;
+        if (res.Confidence < minConf)
+        {
+            var cLow = Math.Round(res.Confidence, 3).ToString(System.Globalization.CultureInfo.InvariantCulture);
+            Emit("{\"type\":\"rejected\",\"heard\":\"" + Escape(clean) + "\",\"confidence\":" + cLow + "}");
+            return;
+        }
         if (gName == "Dictation" && clean.Length < 2 && !char.IsDigit(clean[0]))
         {
             OnRejected(sender, null);
@@ -621,6 +635,7 @@ export class WindowsVoiceEngine {
             const msg = JSON.parse(line) as {
               type?: string;
               text?: string;
+              heard?: string;
               confidence?: number;
               state?: string;
               active?: boolean;
@@ -639,6 +654,8 @@ export class WindowsVoiceEngine {
               this.callbacks.onWakeState?.(Boolean(msg.active), typeof msg.seconds === 'number' ? msg.seconds : undefined);
             } else if (msg.type === 'hearing' && msg.text) {
               this.callbacks.onHearing?.(msg.text);
+            } else if (msg.type === 'rejected') {
+              this.callbacks.onRejected?.(msg.heard, typeof msg.confidence === 'number' ? msg.confidence : undefined);
             } else if (msg.type === 'heard' && msg.text) {
               this.callbacks.onTranscript(msg.text, typeof msg.confidence === 'number' ? msg.confidence : 0);
             } else if (msg.type === 'error') {
