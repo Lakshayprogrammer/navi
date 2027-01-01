@@ -12,237 +12,361 @@ $ErrorActionPreference = 'Stop'
 [Console]::InputEncoding = [System.Text.Encoding]::UTF8
 Add-Type -AssemblyName System.Speech
 
-$synth = New-Object System.Speech.Synthesis.SpeechSynthesizer
-$synth.Rate = 1
-$synth.Volume = 95
+$csCode = @'
+using System;
+using System.Collections.Generic;
+using System.Speech.Recognition;
+using System.Speech.Synthesis;
+using System.Text;
+using System.Threading;
 
-$engine = $null
-try {
-  $recognizers = [System.Speech.Recognition.SpeechRecognitionEngine]::InstalledRecognizers()
-  $recInfo = $recognizers | Where-Object { $_.Culture.Name -eq 'en-US' } | Select-Object -First 1
-  if (-not $recInfo) { $recInfo = $recognizers | Select-Object -First 1 }
-  if (-not $recInfo) {
-    [Console]::Out.WriteLine('ERROR:No Windows Speech recognizer installed')
-    exit 1
-  }
+public class NaviVoiceHost : IDisposable
+{
+    private readonly object _sync = new object();
+    private readonly SpeechRecognitionEngine _engine;
+    private readonly SpeechSynthesizer _synth;
+    private Grammar _customGrammar;
+    private bool _listening;
+    private bool _wantListening;
+    private bool _isSpeaking;
+    private bool _disposed;
+    private readonly System.Globalization.CultureInfo _culture;
 
-  $engine = New-Object System.Speech.Recognition.SpeechRecognitionEngine($recInfo)
-  $engine.SetInputToDefaultAudioDevice()
-  # Tuned for accurate full-sentence commands (emails, chats, search queries)
-  $engine.EndSilenceTimeout = [TimeSpan]::FromMilliseconds(850)
-  $engine.EndSilenceTimeoutAmbiguous = [TimeSpan]::FromMilliseconds(1050)
-  $engine.BabbleTimeout = [TimeSpan]::FromSeconds(10)
-
-  # 1. Exact command grammar (highest priority)
-  $phrases = New-Object System.Speech.Recognition.Choices
-  $cmdList = @(
-    'navi', 'hey navi', 'hay navi', 'ok navi', 'okay navi', 'hello navi', 'hi navi',
-    'yo navi', 'listen navi', 'wake up navi', 'good morning navi', 'good afternoon navi', 'good evening navi',
-    'are you there', 'are you there navi',
-    'hello', 'hi', 'hey', 'thank you', 'thanks', 'help', 'status', 'tasks', 'skills',
-    'what time is it', 'what date is it', 'what is on my screen', 'screenshot', 'refresh preview',
-    'scroll down', 'scroll up', 'page down', 'page up', 'go to top', 'go to bottom',
-    'pause', 'resume', 'pause video', 'resume video', 'play pause',
-    'next song', 'next video', 'previous song', 'previous video',
-    'volume up', 'volume down', 'turn up volume', 'turn down volume', 'mute audio', 'unmute audio', 'louder', 'quieter',
-    'fullscreen', 'exit fullscreen',
-    'new tab', 'close tab', 'next tab', 'previous tab', 'refresh page', 'reload',
-    'go back', 'go forward', 'address bar',
-    'copy', 'paste', 'cut', 'undo', 'redo', 'select all', 'save', 'press enter', 'enter', 'escape',
-    'send it', 'paste and send', 'reply mail', 'reply email', 'check mail', 'check email', 'open inbox', 'unread mail',
-    'switch window', 'minimize window', 'maximize window', 'show desktop', 'close window',
-    'clear annotations', 'clear memory', 'clear notes', 'notes', 'list notes',
-    'work mode', 'focus mode', 'music mode', 'meeting prep', 'morning briefing', 'research mode'
-  )
-  foreach ($p in $cmdList) { $phrases.Add($p) }
-  $cmdBuilder = New-Object System.Speech.Recognition.GrammarBuilder
-  $cmdBuilder.Culture = $recInfo.Culture
-  $cmdBuilder.Append($phrases)
-  $cmdGrammar = New-Object System.Speech.Recognition.Grammar($cmdBuilder)
-  $cmdGrammar.Name = 'NaviCommands'
-  $cmdGrammar.Weight = 1.0
-  $cmdGrammar.Priority = 12
-  $engine.LoadGrammar($cmdGrammar)
-
-  # 2. Structured verb + target grammar (open/close apps & sites reliably!)
-  $openCloseVerbs = New-Object System.Speech.Recognition.Choices
-  foreach ($v in @('open', 'launch', 'start', 'go to', 'close', 'quit', 'exit', 'hay navi open', 'hey navi open', 'ok navi open', 'hello navi open', 'hay navi close', 'hey navi close', 'ok navi close', 'hello navi close')) {
-    $openCloseVerbs.Add($v)
-  }
-  $targets = New-Object System.Speech.Recognition.Choices
-  foreach ($t in @(
-    'youtube', 'github', 'gmail', 'mail', 'email', 'inbox', 'outlook', 'google', 'chatgpt',
-    'whatsapp', 'whatsapp web', 'linkedin', 'reddit', 'instagram', 'facebook', 'twitter', 'netflix',
-    'calendar', 'drive', 'docs', 'sheets', 'slides', 'maps', 'translate', 'notion', 'slack', 'figma',
-    'amazon', 'flipkart', 'spotify', 'discord', 'telegram', 'zoom', 'teams',
-    'notepad', 'calculator', 'explorer', 'file explorer', 'paint', 'task manager',
-    'terminal', 'powershell', 'cmd', 'settings', 'vs code', 'vscode', 'code',
-    'chrome', 'edge', 'firefox', 'brave', 'word', 'excel', 'powerpoint', 'clock', 'camera', 'snipping tool',
-    'downloads', 'desktop', 'documents', 'pictures', 'music', 'videos', 'navi folder', 'tab', 'window',
-    'wifi settings', 'bluetooth settings', 'sound settings', 'display settings', 'battery settings',
-    'privacy settings', 'camera settings', 'microphone settings', 'apps settings', 'update settings',
-    'network settings', 'storage settings', 'notification settings', 'theme settings', 'dark mode settings'
-  )) {
-    $targets.Add($t)
-  }
-  $ocBuilder = New-Object System.Speech.Recognition.GrammarBuilder
-  $ocBuilder.Culture = $recInfo.Culture
-  $ocBuilder.Append($openCloseVerbs)
-  $ocBuilder.Append($targets)
-  $ocGrammar = New-Object System.Speech.Recognition.Grammar($ocBuilder)
-  $ocGrammar.Name = 'NaviOpenClose'
-  $ocGrammar.Weight = 1.0
-  $ocGrammar.Priority = 11
-  $engine.LoadGrammar($ocGrammar)
-
-  # 3. Free dictation grammar (for searches, songs, chats, emails, notes, AI questions)
-  $dictation = New-Object System.Speech.Recognition.DictationGrammar
-  $dictation.Name = 'Dictation'
-  $dictation.Weight = 0.65
-  $engine.LoadGrammar($dictation)
-
-  $customGrammar = $null
-  # Synchronized state shared safely across PowerShell event subscriber scopes!
-  $script:vs = [hashtable]::Synchronized(@{
-    listening = $false
-    wantListening = $false
-    isSpeaking = $false
-  })
-
-  function Start-NaviRecognition {
-    if ($script:vs.listening -or $script:vs.isSpeaking) { return }
-    try {
-      $engine.RecognizeAsync([System.Speech.Recognition.RecognizeMode]::Multiple)
-      $script:vs.listening = $true
-    } catch {
-      if ($_.Exception.Message -match 'while the recognizer is doing recognition') {
-        $script:vs.listening = $true
-      } else {
-        throw
-      }
-    }
-  }
-
-  function Stop-NaviRecognition {
-    if (-not $script:vs.listening) { return }
-    try { $engine.RecognizeAsyncCancel() } catch {}
-    $script:vs.listening = $false
-  }
-
-  # Track actual completion so restarting never races RecognizeAsyncCancel
-  Register-ObjectEvent -InputObject $engine -EventName RecognizeCompleted -MessageData $script:vs -Action {
-    $Event.MessageData.listening = $false
-  } | Out-Null
-
-  # Live partial transcript while user is speaking!
-  Register-ObjectEvent -InputObject $engine -EventName SpeechHypothesized -MessageData $script:vs -Action {
-    if ($Event.MessageData.isSpeaking) { return }
-    $res = $Event.SourceEventArgs.Result
-    if ($null -eq $res -or [string]::IsNullOrWhiteSpace($res.Text)) { return }
-    $obj = @{ type = 'hearing'; text = $res.Text.Trim() } | ConvertTo-Json -Compress
-    [Console]::Out.WriteLine($obj)
-  } | Out-Null
-
-  Register-ObjectEvent -InputObject $engine -EventName SpeechRecognized -MessageData $script:vs -Action {
-    if ($Event.MessageData.isSpeaking) { return }
-    $res = $Event.SourceEventArgs.Result
-    if ($null -eq $res -or [string]::IsNullOrWhiteSpace($res.Text)) { return }
-    $gName = if ($res.Grammar) { $res.Grammar.Name } else { '' }
-    $minConf = if ($gName -eq 'NaviCommands' -or $gName -eq 'NaviOpenClose') { 0.32 } else { 0.40 }
-    if ($res.Confidence -lt $minConf) { return }
-    $clean = $res.Text.Trim().TrimEnd('.', '?', '!')
-    if (-not $clean) { return }
-    $obj = @{
-      type = 'heard'
-      text = $clean
-      confidence = [Math]::Round($res.Confidence, 3)
-      grammar = $gName
-    } | ConvertTo-Json -Compress
-    [Console]::Out.WriteLine($obj)
-  } | Out-Null
-
-  Register-ObjectEvent -InputObject $synth -EventName SpeakCompleted -MessageData $script:vs -Action {
-    $st = $Event.MessageData
-    $st.isSpeaking = $false
-    if ($st.wantListening -and -not $st.listening) {
-      Start-Sleep -Milliseconds 220
-      try {
-        $engine.RecognizeAsync([System.Speech.Recognition.RecognizeMode]::Multiple)
-        $st.listening = $true
-      } catch {
-        if ($_.Exception.Message -match 'while the recognizer is doing recognition') {
-          $st.listening = $true
+    public NaviVoiceHost()
+    {
+        var recs = SpeechRecognitionEngine.InstalledRecognizers();
+        RecognizerInfo recInfo = null;
+        foreach (var r in recs)
+        {
+            if (r.Culture.Name.Equals("en-US", StringComparison.OrdinalIgnoreCase))
+            {
+                recInfo = r;
+                break;
+            }
         }
-      }
+        if (recInfo == null && recs.Count > 0) recInfo = recs[0];
+        if (recInfo == null) throw new InvalidOperationException("No Windows Speech recognizer installed.");
+
+        _culture = recInfo.Culture;
+        _engine = new SpeechRecognitionEngine(recInfo);
+        _engine.SetInputToDefaultAudioDevice();
+        _engine.EndSilenceTimeout = TimeSpan.FromMilliseconds(750);
+        _engine.EndSilenceTimeoutAmbiguous = TimeSpan.FromMilliseconds(950);
+        _engine.BabbleTimeout = TimeSpan.FromSeconds(10);
+
+        LoadBaseGrammars();
+
+        _synth = new SpeechSynthesizer();
+        _synth.Rate = 1;
+        _synth.Volume = 95;
+
+        _engine.SpeechHypothesized += OnHypothesized;
+        _engine.SpeechRecognized += OnRecognized;
+        _engine.RecognizeCompleted += OnRecognizeCompleted;
+        _synth.SpeakCompleted += OnSpeakCompleted;
+
+        Emit("{\"type\":\"ready\",\"recognizer\":\"" + Escape(recInfo.Culture.Name) + "\"}");
     }
-    [Console]::Out.WriteLine('{"type":"spoke"}')
-  } | Out-Null
 
-  [Console]::Out.WriteLine('{"type":"ready","recognizer":"' + $recInfo.Culture.Name + '"}')
+    private void LoadBaseGrammars()
+    {
+        var cmdList = new[]
+        {
+            "navi", "hey navi", "hay navi", "ok navi", "okay navi", "hello navi", "hi navi",
+            "yo navi", "listen navi", "wake up navi", "good morning navi", "good afternoon navi", "good evening navi",
+            "are you there", "are you there navi",
+            "hello", "hi", "hey", "thank you", "thanks", "help", "status", "tasks", "skills",
+            "what time is it", "what date is it", "what is on my screen", "screenshot", "refresh preview",
+            "scroll down", "scroll up", "page down", "page up", "go to top", "go to bottom",
+            "pause", "resume", "pause video", "resume video", "play pause", "play current video", "resume current video",
+            "next song", "next video", "previous song", "previous video",
+            "volume up", "volume down", "turn up volume", "turn down volume", "mute audio", "unmute audio", "louder", "quieter",
+            "fullscreen", "exit fullscreen",
+            "new tab", "close tab", "next tab", "previous tab", "refresh page", "reload",
+            "go back", "go forward", "address bar",
+            "copy", "paste", "cut", "undo", "redo", "select all", "save", "press enter", "enter", "escape",
+            "send it", "paste and send", "reply mail", "reply email", "check mail", "check email", "open inbox", "unread mail",
+            "switch window", "minimize window", "maximize window", "show desktop", "close window",
+            "clear annotations", "clear memory", "clear notes", "notes", "list notes",
+            "work mode", "focus mode", "music mode", "meeting prep", "morning briefing", "research mode",
+            "video mode", "system check", "analyze logs", "health check",
+            "open video 1", "open video 2", "open video 3", "open first video", "open second video", "open third video"
+        };
+        var phrases = new Choices(cmdList);
+        var cmdBuilder = new GrammarBuilder(phrases) { Culture = _culture };
+        var cmdGrammar = new Grammar(cmdBuilder) { Name = "NaviCommands", Weight = 1.0f, Priority = 12 };
+        _engine.LoadGrammar(cmdGrammar);
 
+        var verbs = new Choices(new[]
+        {
+            "open", "launch", "start", "go to", "close", "quit", "exit",
+            "hay navi open", "hey navi open", "ok navi open", "hello navi open",
+            "hay navi close", "hey navi close", "ok navi close", "hello navi close"
+        });
+        var targets = new Choices(new[]
+        {
+            "youtube", "github", "gmail", "mail", "email", "inbox", "outlook", "google", "chatgpt",
+            "whatsapp", "whatsapp web", "linkedin", "reddit", "instagram", "facebook", "twitter", "netflix",
+            "calendar", "drive", "docs", "sheets", "slides", "maps", "translate", "notion", "slack", "figma",
+            "amazon", "flipkart", "spotify", "discord", "telegram", "zoom", "teams",
+            "notepad", "calculator", "explorer", "file explorer", "paint", "task manager",
+            "terminal", "powershell", "cmd", "settings", "vs code", "vscode", "code",
+            "chrome", "browser", "edge", "firefox", "brave", "word", "excel", "powerpoint", "clock", "camera", "snipping tool",
+            "downloads", "desktop", "documents", "pictures", "music", "videos", "navi folder", "tab", "window",
+            "wifi settings", "bluetooth settings", "sound settings", "display settings", "battery settings",
+            "privacy settings", "camera settings", "microphone settings", "apps settings", "update settings",
+            "network settings", "storage settings", "notification settings", "theme settings", "dark mode settings"
+        });
+        var ocBuilder = new GrammarBuilder { Culture = _culture };
+        ocBuilder.Append(verbs);
+        ocBuilder.Append(targets);
+        var ocGrammar = new Grammar(ocBuilder) { Name = "NaviOpenClose", Weight = 1.0f, Priority = 11 };
+        _engine.LoadGrammar(ocGrammar);
+
+        var dictation = new DictationGrammar { Name = "Dictation", Weight = 0.65f };
+        _engine.LoadGrammar(dictation);
+    }
+
+    private static string Escape(string s)
+    {
+        if (string.IsNullOrEmpty(s)) return "";
+        var sb = new StringBuilder(s.Length + 8);
+        foreach (var ch in s)
+        {
+            switch (ch)
+            {
+                case '\\': sb.Append("\\\\"); break;
+                case '"': sb.Append("\\\""); break;
+                case '\n': sb.Append("\\n"); break;
+                case '\r': sb.Append("\\r"); break;
+                case '\t': sb.Append("\\t"); break;
+                default:
+                    if (ch >= 32) sb.Append(ch);
+                    break;
+            }
+        }
+        return sb.ToString();
+    }
+
+    private static void Emit(string json)
+    {
+        lock (Console.Out)
+        {
+            Console.Out.WriteLine(json);
+            Console.Out.Flush();
+        }
+    }
+
+    private void OnHypothesized(object sender, SpeechHypothesizedEventArgs e)
+    {
+        lock (_sync) { if (_isSpeaking || _disposed) return; }
+        if (e.Result == null || string.IsNullOrWhiteSpace(e.Result.Text)) return;
+        Emit("{\"type\":\"hearing\",\"text\":\"" + Escape(e.Result.Text.Trim()) + "\"}");
+    }
+
+    private void OnRecognized(object sender, SpeechRecognizedEventArgs e)
+    {
+        lock (_sync) { if (_isSpeaking || _disposed) return; }
+        var res = e.Result;
+        if (res == null || string.IsNullOrWhiteSpace(res.Text)) return;
+        var gName = res.Grammar != null ? res.Grammar.Name : "";
+        var minConf = (gName == "NaviCommands" || gName == "NaviOpenClose") ? 0.30f : 0.38f;
+        if (res.Confidence < minConf) return;
+        var clean = res.Text.Trim().TrimEnd('.', '?', '!');
+        if (clean.Length == 0) return;
+        var conf = Math.Round(res.Confidence, 3).ToString(System.Globalization.CultureInfo.InvariantCulture);
+        Emit("{\"type\":\"heard\",\"text\":\"" + Escape(clean) + "\",\"confidence\":" + conf + ",\"grammar\":\"" + Escape(gName) + "\"}");
+    }
+
+    private void OnRecognizeCompleted(object sender, RecognizeCompletedEventArgs e)
+    {
+        bool shouldRestart = false;
+        lock (_sync)
+        {
+            _listening = false;
+            shouldRestart = !_disposed && _wantListening && !_isSpeaking;
+        }
+        if (shouldRestart)
+        {
+            ThreadPool.QueueUserWorkItem(_ =>
+            {
+                Thread.Sleep(180);
+                StartInternal();
+            });
+        }
+    }
+
+    private void OnSpeakCompleted(object sender, SpeakCompletedEventArgs e)
+    {
+        bool shouldRestart = false;
+        lock (_sync)
+        {
+            _isSpeaking = false;
+            shouldRestart = !_disposed && _wantListening && !_listening;
+        }
+        Emit("{\"type\":\"spoke\"}");
+        if (shouldRestart)
+        {
+            ThreadPool.QueueUserWorkItem(_ =>
+            {
+                Thread.Sleep(220);
+                StartInternal();
+            });
+        }
+    }
+
+    private void StartInternal()
+    {
+        lock (_sync)
+        {
+            if (_disposed || _listening || _isSpeaking || !_wantListening) return;
+            try
+            {
+                _engine.RecognizeAsync(RecognizeMode.Multiple);
+                _listening = true;
+            }
+            catch (InvalidOperationException ex)
+            {
+                if (ex.Message.IndexOf("doing recognition", StringComparison.OrdinalIgnoreCase) >= 0)
+                {
+                    _listening = true;
+                }
+                else
+                {
+                    Emit("{\"type\":\"error\",\"message\":\"" + Escape(ex.Message) + "\"}");
+                }
+            }
+            catch (Exception ex)
+            {
+                Emit("{\"type\":\"error\",\"message\":\"" + Escape(ex.Message) + "\"}");
+            }
+        }
+    }
+
+    public void Start()
+    {
+        lock (_sync) { _wantListening = true; }
+        StartInternal();
+        Emit("{\"type\":\"status\",\"state\":\"listening\"}");
+    }
+
+    public void Stop()
+    {
+        lock (_sync)
+        {
+            _wantListening = false;
+            if (_listening)
+            {
+                try { _engine.RecognizeAsyncCancel(); } catch { }
+                _listening = false;
+            }
+        }
+        Emit("{\"type\":\"status\",\"state\":\"idle\"}");
+    }
+
+    public void Speak(string text)
+    {
+        if (string.IsNullOrWhiteSpace(text)) return;
+        lock (_sync)
+        {
+            if (_disposed) return;
+            if (_listening)
+            {
+                try { _engine.RecognizeAsyncCancel(); } catch { }
+                _listening = false;
+            }
+            _isSpeaking = true;
+            _synth.SpeakAsyncCancelAll();
+            _synth.SpeakAsync(text);
+        }
+    }
+
+    public void Quiet()
+    {
+        lock (_sync)
+        {
+            if (_disposed) return;
+            _synth.SpeakAsyncCancelAll();
+            _isSpeaking = false;
+        }
+        StartInternal();
+    }
+
+    public void SetCustomPhrases(string[] list)
+    {
+        lock (_sync)
+        {
+            if (_disposed) return;
+            if (_customGrammar != null)
+            {
+                try { _engine.UnloadGrammar(_customGrammar); } catch { }
+                _customGrammar = null;
+            }
+            var valid = new List<string>();
+            if (list != null)
+            {
+                foreach (var item in list)
+                {
+                    if (!string.IsNullOrWhiteSpace(item)) valid.Add(item.Trim());
+                }
+            }
+            if (valid.Count > 0)
+            {
+                var ch = new Choices(valid.ToArray());
+                var cb = new GrammarBuilder(ch) { Culture = _culture };
+                _customGrammar = new Grammar(cb) { Name = "NaviCommands", Weight = 1.0f, Priority = 14 };
+                _engine.LoadGrammar(_customGrammar);
+            }
+        }
+    }
+
+    public void Dispose()
+    {
+        lock (_sync)
+        {
+            if (_disposed) return;
+            _disposed = true;
+            _wantListening = false;
+        }
+        try { _engine.RecognizeAsyncCancel(); } catch { }
+        try { _synth.SpeakAsyncCancelAll(); } catch { }
+        try { _engine.Dispose(); } catch { }
+        try { _synth.Dispose(); } catch { }
+    }
+}
+'@
+
+$voiceHost = $null
+try {
+  Add-Type -TypeDefinition $csCode -ReferencedAssemblies System.Speech
+  $voiceHost = New-Object NaviVoiceHost
   while ($null -ne ($line = [Console]::In.ReadLine())) {
     $line = $line.Trim()
     if (-not $line) { continue }
     try {
       $cmd = $line | ConvertFrom-Json
       switch ($cmd.op) {
-        'start' {
-          $script:vs.wantListening = $true
-          Start-NaviRecognition
-          [Console]::Out.WriteLine('{"type":"status","state":"listening"}')
-        }
-        'stop' {
-          $script:vs.wantListening = $false
-          Stop-NaviRecognition
-          [Console]::Out.WriteLine('{"type":"status","state":"idle"}')
-        }
-        'speak' {
-          $msg = [string]$cmd.text
-          if (-not [string]::IsNullOrWhiteSpace($msg)) {
-            Stop-NaviRecognition
-            $script:vs.isSpeaking = $true
-            $synth.SpeakAsyncCancelAll()
-            $synth.SpeakAsync($msg) | Out-Null
-          }
-        }
-        'quiet' {
-          $synth.SpeakAsyncCancelAll()
-          $script:vs.isSpeaking = $false
-        }
+        'start' { $voiceHost.Start() }
+        'stop' { $voiceHost.Stop() }
+        'speak' { $voiceHost.Speak([string]$cmd.text) }
+        'quiet' { $voiceHost.Quiet() }
         'phrases' {
-          if ($null -ne $customGrammar) {
-            try { $engine.UnloadGrammar($customGrammar) } catch {}
-            $customGrammar = $null
-          }
-          $customList = @($cmd.phrases | Where-Object { $_ -and $_.ToString().Trim().Length -gt 0 })
-          if ($customList.Count -gt 0) {
-            $ch = New-Object System.Speech.Recognition.Choices
-            foreach ($cp in $customList) { $ch.Add($cp.ToString()) }
-            $cb = New-Object System.Speech.Recognition.GrammarBuilder
-            $cb.Culture = $recInfo.Culture
-            $cb.Append($ch)
-            $customGrammar = New-Object System.Speech.Recognition.Grammar($cb)
-            $customGrammar.Name = 'NaviCommands'
-            $customGrammar.Weight = 1.0
-            $customGrammar.Priority = 14
-            $engine.LoadGrammar($customGrammar)
-          }
+          $arr = @($cmd.phrases | Where-Object { $_ -and $_.ToString().Trim().Length -gt 0 } | ForEach-Object { $_.ToString() })
+          $voiceHost.SetCustomPhrases([string[]]$arr)
         }
       }
     } catch {
       $err = @{ type = 'error'; message = $_.Exception.Message } | ConvertTo-Json -Compress
       [Console]::Out.WriteLine($err)
+      [Console]::Out.Flush()
     }
   }
 } catch {
   $err = @{ type = 'error'; message = $_.Exception.Message } | ConvertTo-Json -Compress
   [Console]::Out.WriteLine($err)
+  [Console]::Out.Flush()
 } finally {
-  if ($null -ne $engine) {
-    try { $engine.RecognizeAsyncCancel() } catch {}
-    try { $engine.Dispose() } catch {}
-  }
-  try { $synth.Dispose() } catch {}
+  if ($null -ne $voiceHost) { $voiceHost.Dispose() }
 }
 `;
 
@@ -300,11 +424,6 @@ export class WindowsVoiceEngine {
           const line = this.buf.slice(0, nl).trim();
           this.buf = this.buf.slice(nl + 1);
           if (!line) continue;
-          if (line.startsWith('ERROR:')) {
-            this.callbacks.onStatus('error', line.slice(6));
-            done(false);
-            continue;
-          }
           try {
             const msg = JSON.parse(line) as {
               type?: string;
@@ -333,6 +452,11 @@ export class WindowsVoiceEngine {
             // ignore non-JSON output
           }
         }
+      });
+
+      child.stderr.on('data', (chunk: Buffer) => {
+        const err = chunk.toString('utf8').trim();
+        if (err) this.callbacks.onStatus('error', err.slice(0, 220));
       });
 
       child.on('exit', () => {

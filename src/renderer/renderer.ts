@@ -427,10 +427,15 @@ function setState(next: SessionState): void {
 
 function updateMuteUi(): void {
   api.setMuted(muted);
-  btnMute.textContent = muted ? 'Muted' : 'Mic ON';
+  btnMute.textContent = muted ? 'Muted — Click to Talk' : 'Mic ON';
+  btnMute.classList.toggle('mic-muted', muted);
+  btnMute.classList.toggle('mic-live', !muted && sessionState === 'active');
   if (micTrack) micTrack.enabled = !muted;
   if (sessionState === 'active') {
-    setMascotMood(muted ? 'muted' : 'listening', muted ? 'Mic muted' : 'Listening for commands');
+    setMascotMood(
+      muted ? 'muted' : 'listening',
+      muted ? 'Mic is muted — click button to unmute' : 'Listening for "Hello Navi" or commands',
+    );
   }
 }
 
@@ -1008,6 +1013,10 @@ api.onTunnelChanged(updateTunnelUi);
 api.onSkillsChanged(renderSkills);
 api.onOverlayToggleMute(() => {
   muted = !muted;
+  if (currentMode === 'local' && sessionState === 'active') {
+    if (muted) void api.stopVoice();
+    else void api.startVoice();
+  }
   updateMuteUi();
 });
 

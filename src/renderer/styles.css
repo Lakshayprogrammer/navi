@@ -624,6 +624,16 @@ select option { background: #181430; color: #f5f4ff; }
   border-color: rgba(251, 113, 133, 0.52);
   color: var(--danger);
 }
+.btn.mic-live {
+  background: rgba(52, 211, 153, 0.18);
+  border-color: rgba(52, 211, 153, 0.55);
+  color: var(--ok);
+}
+.btn.mic-muted {
+  background: rgba(251, 113, 133, 0.18);
+  border-color: rgba(251, 113, 133, 0.55);
+  color: var(--danger);
+}
 .btn.ghost { background: var(--glass-soft); }
 .btn.glass { background: var(--glass-strong); backdrop-filter: blur(18px); }
 .btn.xs { padding: 4px 10px; font-size: 11px; }
