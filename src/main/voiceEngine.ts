@@ -40,6 +40,8 @@ public class NaviVoiceHost : IDisposable
     private bool _disposed;
     private readonly System.Globalization.CultureInfo _culture;
     private const int WAKE_WINDOW_MS = 5000;
+    private bool _userSpeakingNow;
+    private bool _retriedOnce;
 
     public NaviVoiceHost()
     {
@@ -59,18 +61,21 @@ public class NaviVoiceHost : IDisposable
         _culture = recInfo.Culture;
         _engine = new SpeechRecognitionEngine(recInfo);
         _engine.SetInputToDefaultAudioDevice();
-        _engine.EndSilenceTimeout = TimeSpan.FromMilliseconds(750);
-        _engine.EndSilenceTimeoutAmbiguous = TimeSpan.FromMilliseconds(950);
-        _engine.BabbleTimeout = TimeSpan.FromSeconds(10);
+        // Comfortable silence window so natural pauses never chop sentences mid-command
+        _engine.EndSilenceTimeout = TimeSpan.FromMilliseconds(1250);
+        _engine.EndSilenceTimeoutAmbiguous = TimeSpan.FromMilliseconds(1550);
+        _engine.BabbleTimeout = TimeSpan.FromSeconds(15);
 
         LoadBaseGrammars();
 
         _synth = new SpeechSynthesizer();
-        _synth.Rate = 1;
+        _synth.Rate = 2;
         _synth.Volume = 95;
 
+        _engine.SpeechDetected += OnSpeechDetected;
         _engine.SpeechHypothesized += OnHypothesized;
         _engine.SpeechRecognized += OnRecognized;
+        _engine.SpeechRecognitionRejected += OnRejected;
         _engine.RecognizeCompleted += OnRecognizeCompleted;
         _synth.SpeakCompleted += OnSpeakCompleted;
 
@@ -79,69 +84,86 @@ public class NaviVoiceHost : IDisposable
 
     private void LoadBaseGrammars()
     {
-        // Stage 1: ALWAYS-ON Wake grammar (eliminates false background triggers!)
-        var wakePhrases = new Choices(new[]
+        var wakePrefixList = new[]
         {
-            "hello navi", "hay navi", "hey navi", "ok navi", "okay navi", "hi navi", "yo navi", "navi",
-            "hello navi open browser", "hay navi open browser", "hey navi open browser",
-            "hello navi open chrome", "hay navi open chrome", "hey navi open chrome",
-            "hello navi open youtube", "hay navi open youtube", "hey navi open youtube",
-            "hello navi open settings", "hay navi open settings", "hey navi open settings",
-            "hello navi open gmail", "hay navi open gmail", "hey navi open gmail",
-            "hello navi open notepad", "hay navi open notepad", "hey navi open notepad",
-            "hello navi close tab", "hay navi close tab", "hello navi pause", "hello navi resume"
-        });
-        var wakeBuilder = new GrammarBuilder(wakePhrases) { Culture = _culture };
-        _wakeGrammar = new Grammar(wakeBuilder) { Name = "NaviWake", Weight = 1.0f, Priority = 20 };
-        _engine.LoadGrammar(_wakeGrammar);
-
-        // Stage 2: Command grammars — enabled ONLY during the 5-second awake window!
-        var cmdList = new[]
-        {
-            "hello", "hi", "hey", "thank you", "thanks", "help", "status", "tasks", "skills",
-            "what time is it", "what date is it", "what is on my screen", "screenshot", "refresh preview",
-            "scroll down", "scroll up", "page down", "page up", "go to top", "go to bottom",
-            "pause", "resume", "pause video", "resume video", "play pause", "play current video", "resume current video",
-            "next song", "next video", "previous song", "previous video",
-            "volume up", "volume down", "turn up volume", "turn down volume", "mute audio", "unmute audio", "louder", "quieter",
-            "fullscreen", "exit fullscreen",
-            "new tab", "close tab", "next tab", "previous tab", "refresh page", "reload",
-            "go back", "go forward", "address bar",
-            "copy", "paste", "cut", "undo", "redo", "select all", "save", "press enter", "enter", "escape",
-            "send it", "paste and send", "reply mail", "reply email", "check mail", "check email", "open inbox", "unread mail",
-            "switch window", "minimize window", "maximize window", "show desktop", "close window",
-            "clear annotations", "clear memory", "clear notes", "notes", "list notes",
-            "work mode", "focus mode", "music mode", "meeting prep", "morning briefing", "research mode",
-            "video mode", "system check", "analyze logs", "health check",
-            "open video 1", "open video 2", "open video 3", "open first video", "open second video", "open third video"
+            "hello navi", "hay navi", "hey navi", "ok navi", "okay navi", "hi navi", "yo navi", "navi"
         };
-        var phrases = new Choices(cmdList);
-        var cmdBuilder = new GrammarBuilder(phrases) { Culture = _culture };
-        _cmdGrammar = new Grammar(cmdBuilder) { Name = "NaviCommands", Weight = 1.0f, Priority = 12, Enabled = false };
-        _engine.LoadGrammar(_cmdGrammar);
 
-        var verbs = new Choices(new[] { "open", "launch", "start", "go to", "close", "quit", "exit" });
-        var targets = new Choices(new[]
+        var inlineTargets = new[]
         {
             "youtube", "github", "gmail", "mail", "email", "inbox", "outlook", "google", "chatgpt",
             "whatsapp", "whatsapp web", "linkedin", "reddit", "instagram", "facebook", "twitter", "netflix",
             "calendar", "drive", "docs", "sheets", "slides", "maps", "translate", "notion", "slack", "figma",
-            "amazon", "flipkart", "spotify", "discord", "telegram", "zoom", "teams",
-            "notepad", "calculator", "explorer", "file explorer", "paint", "task manager",
+            "amazon", "flipkart", "spotify", "discord", "telegram", "zoom", "teams", "vlc", "obs", "steam", "postman",
+            "notepad", "calculator", "explorer", "file explorer", "paint", "task manager", "photos", "store",
             "terminal", "powershell", "cmd", "settings", "vs code", "vscode", "code",
             "chrome", "browser", "edge", "firefox", "brave", "word", "excel", "powerpoint", "clock", "camera", "snipping tool",
             "downloads", "desktop", "documents", "pictures", "music", "videos", "navi folder", "tab", "window",
             "wifi settings", "bluetooth settings", "sound settings", "display settings", "battery settings",
             "privacy settings", "camera settings", "microphone settings", "apps settings", "update settings",
             "network settings", "storage settings", "notification settings", "theme settings", "dark mode settings"
-        });
+        };
+
+        var cmdList = new[]
+        {
+            "hello", "hi", "hey", "thank you", "thanks", "help", "status", "tasks", "skills",
+            "what time is it", "what date is it", "what is on my screen", "screenshot", "refresh preview",
+            "scroll down", "scroll up", "page down", "page up", "go to top", "go to bottom",
+            "pause", "resume", "pause video", "resume video", "play pause", "play current video", "resume current video", "continue video", "stop video",
+            "next song", "next video", "previous song", "previous video",
+            "volume up", "volume down", "turn up volume", "turn down volume", "mute audio", "unmute audio", "louder", "quieter",
+            "fullscreen", "exit fullscreen",
+            "new tab", "close tab", "next tab", "previous tab", "refresh page", "reload",
+            "go back", "go forward", "address bar",
+            "copy", "paste", "cut", "undo", "redo", "select all", "save", "press enter", "enter", "escape",
+            "send it", "paste and send", "yes", "no", "cancel", "stop",
+            "reply mail", "reply email", "check mail", "check email", "open inbox", "unread mail",
+            "switch window", "minimize window", "maximize window", "show desktop", "close window",
+            "clear annotations", "clear memory", "clear notes", "notes", "list notes",
+            "read clipboard", "organize downloads", "tidy downloads", "organize desktop", "reminders",
+            "silent mode", "quiet mode", "speak mode", "mute assistant", "unmute assistant", "sound on",
+            "overlay light", "overlay dark", "overlay reset",
+            "overlay color purple", "overlay color cyan", "overlay color blue", "overlay color green",
+            "overlay color amber", "overlay color pink", "overlay color red", "overlay color white",
+            "work mode", "focus mode", "music mode", "meeting prep", "morning briefing", "research mode",
+            "video mode", "system check", "analyze logs", "health check",
+            "open video 1", "open video 2", "open video 3", "open first video", "open second video", "open third video"
+        };
+
+        // Stage 1: ALWAYS-ON Wake grammar — accepts bare wake OR wake + ANY structured command in ONE breath!
+        var wakePrefix = new Choices(wakePrefixList);
+        var wakeBody = new GrammarBuilder { Culture = _culture };
+        wakeBody.Append(wakePrefix);
+
+        var wakeInlineCmd = new GrammarBuilder { Culture = _culture };
+        wakeInlineCmd.Append(new Choices(wakePrefixList));
+        wakeInlineCmd.Append(new Choices(cmdList));
+
+        var wakeInlineOc = new GrammarBuilder { Culture = _culture };
+        wakeInlineOc.Append(new Choices(wakePrefixList));
+        wakeInlineOc.Append(new Choices(new[] { "open", "launch", "start", "go to", "close", "quit", "exit" }));
+        wakeInlineOc.Append(new Choices(inlineTargets));
+
+        var wakeChoices = new Choices();
+        wakeChoices.Add(wakeBody);
+        wakeChoices.Add(wakeInlineCmd);
+        wakeChoices.Add(wakeInlineOc);
+
+        _wakeGrammar = new Grammar(wakeChoices) { Name = "NaviWake", Weight = 1.0f, Priority = 20 };
+        _engine.LoadGrammar(_wakeGrammar);
+
+        // Stage 2: Command grammars — enabled ONLY during the 5-second awake window!
+        var cmdBuilder = new GrammarBuilder(new Choices(cmdList)) { Culture = _culture };
+        _cmdGrammar = new Grammar(cmdBuilder) { Name = "NaviCommands", Weight = 1.0f, Priority = 14, Enabled = false };
+        _engine.LoadGrammar(_cmdGrammar);
+
         var ocBuilder = new GrammarBuilder { Culture = _culture };
-        ocBuilder.Append(verbs);
-        ocBuilder.Append(targets);
-        _ocGrammar = new Grammar(ocBuilder) { Name = "NaviOpenClose", Weight = 1.0f, Priority = 11, Enabled = false };
+        ocBuilder.Append(new Choices(new[] { "open", "launch", "start", "go to", "close", "quit", "exit" }));
+        ocBuilder.Append(new Choices(inlineTargets));
+        _ocGrammar = new Grammar(ocBuilder) { Name = "NaviOpenClose", Weight = 1.0f, Priority = 13, Enabled = false };
         _engine.LoadGrammar(_ocGrammar);
 
-        _dictationGrammar = new DictationGrammar { Name = "Dictation", Weight = 0.6f, Enabled = false };
+        _dictationGrammar = new DictationGrammar { Name = "Dictation", Weight = 0.52f, Enabled = false };
         _engine.LoadGrammar(_dictationGrammar);
     }
 
@@ -157,11 +179,26 @@ public class NaviVoiceHost : IDisposable
         catch { }
     }
 
+    private void PauseAwakeTimerWhileSpeaking()
+    {
+        lock (_sync)
+        {
+            _userSpeakingNow = true;
+            if (_awake && _awakeTimer != null)
+            {
+                _awakeTimer.Dispose();
+                _awakeTimer = null;
+            }
+        }
+    }
+
     private void EnterAwakeWindow(bool startTimer)
     {
         lock (_sync)
         {
             _awake = true;
+            _userSpeakingNow = false;
+            _retriedOnce = false;
             SetAwakeGrammars(true);
             if (_awakeTimer != null) { _awakeTimer.Dispose(); _awakeTimer = null; }
             if (startTimer)
@@ -170,6 +207,42 @@ public class NaviVoiceHost : IDisposable
             }
         }
         Emit("{\"type\":\"wake\",\"active\":true,\"seconds\":5}");
+    }
+
+    private void OnSpeechDetected(object sender, SpeechDetectedEventArgs e)
+    {
+        bool awakeNow;
+        lock (_sync)
+        {
+            if (_isSpeaking || _disposed) return;
+            awakeNow = _awake;
+        }
+        if (awakeNow)
+        {
+            PauseAwakeTimerWhileSpeaking();
+            Emit("{\"type\":\"hearing\",\"text\":\"Listening…\"}");
+        }
+    }
+
+    private void OnRejected(object sender, SpeechRecognitionRejectedEventArgs e)
+    {
+        bool shouldRetry = false;
+        lock (_sync)
+        {
+            _userSpeakingNow = false;
+            if (_isSpeaking || _disposed || !_awake) return;
+            if (!_retriedOnce)
+            {
+                _retriedOnce = true;
+                shouldRetry = true;
+                if (_awakeTimer != null) { _awakeTimer.Dispose(); _awakeTimer = null; }
+                _awakeTimer = new Timer(_ => ExitAwakeWindow(true), null, WAKE_WINDOW_MS, Timeout.Infinite);
+            }
+        }
+        if (shouldRetry)
+        {
+            Emit("{\"type\":\"hearing\",\"text\":\"Didn't catch that — say it again (5s)…\"}");
+        }
     }
 
     private void ExitAwakeWindow(bool notify)
@@ -226,6 +299,7 @@ public class NaviVoiceHost : IDisposable
         bool show = false;
         lock (_sync) { show = !_isSpeaking && !_disposed && _awake; }
         if (!show) return;
+        PauseAwakeTimerWhileSpeaking();
         if (e.Result == null || string.IsNullOrWhiteSpace(e.Result.Text)) return;
         Emit("{\"type\":\"hearing\",\"text\":\"" + Escape(e.Result.Text.Trim()) + "\"}");
     }
@@ -265,14 +339,19 @@ public class NaviVoiceHost : IDisposable
             return;
         }
 
-        // Stage 2: Awake for 5s — higher confidence threshold rejects background noise!
-        var minConf = (gName == "NaviCommands" || gName == "NaviOpenClose" || gName == "NaviWake") ? 0.45f : 0.52f;
+        // Stage 2: Awake for 5 FULL seconds — smart thresholds + reject stray 1-letter dictation noise like "N"!
+        var minConf = (gName == "NaviCommands" || gName == "NaviOpenClose" || gName == "NaviWake") ? 0.40f : 0.48f;
         if (res.Confidence < minConf) return;
+        if (gName == "Dictation" && clean.Length < 2 && !char.IsDigit(clean[0]))
+        {
+            OnRejected(sender, null);
+            return;
+        }
 
         var cLower = clean.ToLowerInvariant();
         if (cLower == "navi" || cLower == "hello navi" || cLower == "hay navi" || cLower == "hey navi")
         {
-            // Refresh the 5-second window
+            // Refresh the full 5-second window
             EnterAwakeWindow(true);
             return;
         }
@@ -313,18 +392,22 @@ public class NaviVoiceHost : IDisposable
             _wakeAfterSpeak = false;
         }
         Emit("{\"type\":\"spoke\"}");
-        if (openWakeWindow)
-        {
-            // Start the 5-second command countdown AFTER Navi finishes saying "Yes, I'm listening!"
-            EnterAwakeWindow(true);
-        }
         if (shouldRestart)
         {
             ThreadPool.QueueUserWorkItem(_ =>
             {
-                Thread.Sleep(200);
+                Thread.Sleep(70);
                 StartInternal();
+                if (openWakeWindow)
+                {
+                    // Start the FULL 5-second countdown AFTER mic is live again!
+                    EnterAwakeWindow(true);
+                }
             });
+        }
+        else if (openWakeWindow)
+        {
+            EnterAwakeWindow(true);
         }
     }
 

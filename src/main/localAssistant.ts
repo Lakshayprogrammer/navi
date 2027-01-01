@@ -632,7 +632,7 @@ export class LocalAssistant {
       /^are\s+you\s+there(?:\s+navi)?$/.test(cleanedLower)
     ) {
       if (depth === 0) this.deps.onInterrupt?.();
-      return this.respond('Navi', "Yes, I'm listening! What can I do for you?", 'info', true);
+      return this.respond('Navi', "Yes, Sir", 'info', true);
     }
 
     // Normalize common voice mishearings
