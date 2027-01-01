@@ -45,6 +45,18 @@ const STARTER_SKILLS: NaviSkill[] = [
     steps: ['open google', 'open chatgpt', 'open notepad'],
     description: 'Open research tools side by side',
   },
+  {
+    id: 'starter-video-mode',
+    trigger: 'video mode',
+    steps: ['open browser', 'resume'],
+    description: 'Focus browser and play/resume video',
+  },
+  {
+    id: 'starter-system-check',
+    trigger: 'system check',
+    steps: ['system info', 'open apps settings'],
+    description: 'Check RAM/CPU and view installed apps',
+  },
 ];
 
 export function normalizeTrigger(raw: string): string {

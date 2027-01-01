@@ -63,6 +63,9 @@ const WIN_APPS: Record<string, AppTarget> = {
   'vs code': { cmd: 'code', args: [], processName: 'Code.exe' },
   code: { cmd: 'code', args: [], processName: 'Code.exe' },
   chrome: { cmd: 'cmd.exe', args: ['/c', 'start', '', 'chrome'], processName: 'chrome.exe' },
+  browser: { cmd: 'cmd.exe', args: ['/c', 'start', '', 'chrome'], processName: 'chrome.exe' },
+  brower: { cmd: 'cmd.exe', args: ['/c', 'start', '', 'chrome'], processName: 'chrome.exe' },
+  'web browser': { cmd: 'cmd.exe', args: ['/c', 'start', '', 'chrome'], processName: 'chrome.exe' },
   edge: { cmd: 'cmd.exe', args: ['/c', 'start', '', 'msedge'], processName: 'msedge.exe' },
   firefox: { cmd: 'cmd.exe', args: ['/c', 'start', '', 'firefox'], processName: 'firefox.exe' },
   brave: { cmd: 'cmd.exe', args: ['/c', 'start', '', 'brave'], processName: 'brave.exe' },
@@ -184,6 +187,10 @@ const QUICK_KEYS: Record<string, { key: string; label: string }> = {
   resume: { key: 'media_play_pause', label: 'Play / Pause' },
   'pause video': { key: 'media_play_pause', label: 'Play / Pause' },
   'resume video': { key: 'media_play_pause', label: 'Play / Pause' },
+  'play current video': { key: 'media_play_pause', label: 'Resumed current video' },
+  'resume current video': { key: 'media_play_pause', label: 'Resumed current video' },
+  'continue video': { key: 'media_play_pause', label: 'Resumed current video' },
+  'stop video': { key: 'media_play_pause', label: 'Paused video' },
   'play pause': { key: 'media_play_pause', label: 'Play / Pause' },
   'next song': { key: 'media_next', label: 'Next track' },
   'next video': { key: 'media_next', label: 'Next track' },
@@ -303,6 +310,8 @@ export class LocalAssistant {
   private readonly closeProcess: (imageName: string) => Promise<boolean>;
   private lastYouTubeVideos: string[] = [];
   private lastYouTubeQuery = '';
+  private lastTopCmd = '';
+  private lastTopAt = 0;
 
   constructor(private readonly deps: LocalAssistantDeps) {
     this.userHome = deps.userHome ?? os.homedir();
@@ -425,7 +434,47 @@ export class LocalAssistant {
     const lower = text.toLowerCase();
     const tag = source === 'phone' ? '[Phone]' : '[Desktop]';
 
-    if (depth === 0) this.deps.onInterrupt?.();
+    // Deduplicate accidental double voice/button triggers within 1.8s (e.g. "help" firing twice)
+    if (depth === 0) {
+      const now = Date.now();
+      if (lower === this.lastTopCmd && now - this.lastTopAt < 1800) {
+        return { ok: true, message: 'Duplicate command ignored.' };
+      }
+      this.lastTopCmd = lower;
+      this.lastTopAt = now;
+      this.deps.onInterrupt?.();
+    }
+
+    // Natural multi-step chaining: "open chrome and play current video", "open github then open gmail"
+    // Guarded so "note buy milk and eggs" or "search cats and dogs" are NOT split!
+    if (
+      depth === 0 &&
+      !/^(?:note|remember|save\s+note|search|google|wiki|wikipedia|type|write|chat|message|whatsapp|email|mail|reply|draft|teach|train|when\s+i\s+say|play|watch)\b/i.test(
+        text,
+      ) &&
+      !/^open\s+youtube\s+and\s+search\b/i.test(text)
+    ) {
+      const chainParts = text
+        .split(/\s+(?:and\s+then|and|then)\s+(?=(?:open|launch|start|close|quit|play|resume|pause|stop|continue|search|watch|type|write|scroll|volume|mute|unmute|note|timer|find|check|reply|press|click|refresh|show|switch|minimize|maximize|clear)\b)/i)
+        .map((p) => p.trim())
+        .filter(Boolean);
+      if (chainParts.length >= 2 && chainParts.length <= 5) {
+        let okCount = 0;
+        let lastMsg = '';
+        for (let i = 0; i < chainParts.length; i++) {
+          const stepRes = await this.run(chainParts[i], source, depth + 1);
+          if (stepRes.ok) okCount += 1;
+          lastMsg = stepRes.message;
+          if (i < chainParts.length - 1) {
+            await new Promise((r) => setTimeout(r, 450));
+          }
+        }
+        return {
+          ok: okCount === chainParts.length,
+          message: `Completed ${okCount}/${chainParts.length} steps. ${lastMsg}`,
+        };
+      }
+    }
 
     // Safe confirm-to-send shortcut (pastes drafted chat/email & hits Enter when Control is enabled!)
     if (lower === 'send it' || lower === 'paste and send') {
@@ -495,9 +544,11 @@ export class LocalAssistant {
       return { ok: true, message: label ? `Pointed to ${label}` : 'Drew arrow on screen' };
     }
 
-    // Custom trained multi-step tasks
+    // Custom trained multi-step tasks ("teach X => a; b", "train X to a; b", "when I say X do a; b")
     if (this.deps.skillStore) {
-      const teachMatch = /^(?:teach|train)\s+(.+?)\s*(?:=>|->|:)\s*(.+)$/i.exec(text);
+      const teachMatch =
+        /^(?:teach|learn|train)\s+(?:task\s+|me\s+)?(.+?)\s*(?:=>|->|:|\bto\b)\s*(.+)$/i.exec(text) ??
+        /^when\s+i\s+say\s+(.+?)\s+(?:do|run|execute)\s+(.+)$/i.exec(text);
       if (teachMatch) {
         const trigger = teachMatch[1].trim();
         const steps = teachMatch[2].split(/\s*(?:;|&&|\|)\s*/).filter(Boolean);

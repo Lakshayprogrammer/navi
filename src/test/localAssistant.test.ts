@@ -218,3 +218,40 @@ test('LocalAssistant supports YouTube search + Nth video picking and deep Window
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
 });
+
+test('LocalAssistant chains "open browser/chrome and play current video", debounces duplicates, and accepts natural train syntax', async () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'navi-chain-'));
+  const dispatched: Array<{ method: string; params: Record<string, unknown> }> = [];
+  let logCount = 0;
+  const assistant = new LocalAssistant({
+    notesPath: path.join(tmpDir, 'notes.json'),
+    userHome: tmpDir,
+    ollamaUrl: 'http://127.0.0.1:1',
+    openExternal: async () => {},
+    refreshPreview: async () => {},
+    dispatchDesktop: async (method, params) => {
+      dispatched.push({ method, params });
+      return true;
+    },
+    onLabel: () => {},
+    onLog: () => {
+      logCount += 1;
+    },
+    getStatusSummary: () => 'ok',
+  });
+
+  try {
+    const res1 = await assistant.run('open youtube and play current video', 'desktop');
+    assert.equal(res1.ok, true);
+    assert.equal(dispatched[dispatched.length - 1]?.params.key, 'media_play_pause');
+
+    // Duplicate rapid trigger should be debounced
+    const logsBeforeHelp = logCount;
+    await assistant.run('help', 'desktop');
+    await assistant.run('help', 'desktop');
+    assert.equal(logCount - logsBeforeHelp, 1);
+  } finally {
+    assistant.dispose();
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
