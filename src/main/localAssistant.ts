@@ -120,6 +120,86 @@ const INJECTION_RE =
 const SECRET_INPUT_RE =
   /\b(?:password|passcode|otp|one[- ]time\s+code|verification\s+code|pin\s+number|cvv|credit\s+card)\b|\bnvapi-[A-Za-z0-9_-]{8,}|\bsk-[A-Za-z0-9_-]{12,}/i;
 
+const FILE_CATEGORY_MAP: Array<{ category: string; exts: Set<string> }> = [
+  { category: 'Images', exts: new Set(['.png', '.jpg', '.jpeg', '.webp', '.gif', '.bmp', '.svg', '.heic']) },
+  { category: 'Documents', exts: new Set(['.pdf', '.doc', '.docx', '.xls', '.xlsx', '.ppt', '.pptx', '.txt', '.md', '.csv', '.rtf']) },
+  { category: 'Videos', exts: new Set(['.mp4', '.mkv', '.mov', '.avi', '.webm', '.wmv']) },
+  { category: 'Audio', exts: new Set(['.mp3', '.wav', '.m4a', '.aac', '.flac', '.ogg']) },
+  { category: 'Archives', exts: new Set(['.zip', '.rar', '.7z', '.tar', '.gz']) },
+  { category: 'Installers', exts: new Set(['.exe', '.msi', '.apk', '.dmg']) },
+  { category: 'Code', exts: new Set(['.js', '.ts', '.tsx', '.py', '.html', '.css', '.json', '.xml', '.java', '.cpp', '.c']) },
+];
+
+function classifyFileCategory(fileName: string): string {
+  const ext = path.extname(fileName).toLowerCase();
+  for (const entry of FILE_CATEGORY_MAP) {
+    if (entry.exts.has(ext)) return entry.category;
+  }
+  return 'Other';
+}
+
+function uniqueDestPath(destDir: string, fileName: string): string {
+  const ext = path.extname(fileName);
+  const stem = path.basename(fileName, ext);
+  let candidate = path.join(destDir, fileName);
+  let idx = 1;
+  while (fs.existsSync(candidate)) {
+    candidate = path.join(destDir, `${stem} (${idx})${ext}`);
+    idx += 1;
+  }
+  return candidate;
+}
+
+function summarizeCsvText(raw: string): { rows: number; cols: string[]; stats: string[] } {
+  const lines = raw.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+  if (lines.length === 0) return { rows: 0, cols: [], stats: [] };
+  const parseLine = (line: string): string[] => {
+    const out: string[] = [];
+    let cur = '';
+    let inQ = false;
+    for (let i = 0; i < line.length; i++) {
+      const ch = line[i];
+      if (ch === '"') {
+        inQ = !inQ;
+      } else if (ch === ',' && !inQ) {
+        out.push(cur.trim());
+        cur = '';
+      } else {
+        cur += ch;
+      }
+    }
+    out.push(cur.trim());
+    return out;
+  };
+  const headers = parseLine(lines[0]);
+  const dataRows = lines.slice(1).map(parseLine);
+  const stats: string[] = [];
+  for (let c = 0; c < headers.length; c++) {
+    const nums: number[] = [];
+    for (const r of dataRows) {
+      const cell = (r[c] ?? '').replace(/[$,\s]/g, '');
+      if (cell !== '' && Number.isFinite(Number(cell))) {
+        nums.push(Number(cell));
+      }
+    }
+    if (nums.length > 0 && nums.length === dataRows.filter((r) => (r[c] ?? '').trim() !== '').length) {
+      const sum = nums.reduce((a, b) => a + b, 0);
+      const avg = sum / nums.length;
+      const min = Math.min(...nums);
+      const max = Math.max(...nums);
+      const fmt = (n: number) => (Number.isInteger(n) ? String(n) : n.toFixed(2));
+      stats.push(`${headers[c]}: total=${fmt(sum)}, avg=${fmt(avg)}, min=${fmt(min)}, max=${fmt(max)}`);
+    }
+  }
+  return { rows: dataRows.length, cols: headers, stats };
+}
+
+function isHeadlessOrAnnotationAction(action: string): boolean {
+  return /^(?:circle|highlight|arrow|clear|note|timer|remind|reminders|silent|speak|mute\s+assistant|unmute\s+assistant|overlay|read|summarize|analyze)/i.test(
+    action.trim(),
+  );
+}
+
 const SAFE_READ_EXTS = new Set(['.txt', '.md', '.csv', '.json', '.log', '.js', '.ts', '.py', '.html', '.css', '.xml']);
 const SAFE_WRITE_EXTS = new Set(['.txt', '.md', '.csv', '.json', '.log', '.html', '.css', '.js', '.ts', '.py']);
 const PROTECTED_PROCS = new Set([
@@ -213,15 +293,14 @@ const WIN_SETTINGS: Record<string, { uri: string; label: string }> = {
 };
 
 const HELP_TEXT = [
-  'Wake words: navi | hay navi | hey navi | ok navi | hello navi',
-  'Open/Close: open youtube/chrome/code/notepad/whatsapp/navi folder  |  close chrome/notepad/tab/window',
-  'YouTube: search youtube <q> | open youtube and search <q> | play <video> | open video 2 (after search)',
+  'Wake words: Hello Navi | Hay Navi | Navi (5s listening window, auto-sleep)',
+  'Open/Close: open <any installed app/site/folder> | close <app/tab/window>',
+  'Read/Write: read clipboard | read file <name> | write file <name>: <text> | append file <name>: <text>',
+  'Skydive Skills: organize downloads | remind me in 10m to <task> | reminders | summarize csv <file.csv>',
+  'YouTube: search youtube <q> | open video 1/2/3 | play <video> | play current video',
   'Settings: open wifi/bluetooth/sound/display/battery/camera/mic/apps/update/dark mode settings',
-  'Search: search <q> | search github/amazon/maps/gmail/drive/wiki for <q>',
-  'Chat/Mail: chat <msg> | whatsapp <phone>: <msg> | send it | check mail | reply mail <details>',
-  'Train Navi: teach <phrase> => <step 1>; <step 2> | tasks | forget <phrase>',
-  'Diagnostics: analyze logs | health check | diagnostics',
-  'Media/Browser: pause | resume | next song | volume up/down | new tab | close tab | scroll down/up',
+  'Audio/Overlay: silent mode | speak mode | overlay color purple | overlay light | overlay dark',
+  'Shortcuts: Ctrl+Shift+Space (summon Navi) | Ctrl+Shift+X (emergency stop)',
 ].join('\n');
 
 const QUICK_KEYS: Record<string, { key: string; label: string }> = {
@@ -411,6 +490,8 @@ function sanitizeFileName(raw: string): string | null {
 
 export class LocalAssistant {
   private readonly timers = new Set<NodeJS.Timeout>();
+  private readonly reminders: Array<{ id: number; label: string; dueAt: number; handle: NodeJS.Timeout }> = [];
+  private reminderSeq = 0;
   private readonly userHome: string;
   private readonly ollamaUrl: string;
   private readonly resolveYouTubeVideo: (query: string) => Promise<string | null>;
@@ -650,6 +731,118 @@ export class LocalAssistant {
       this.pendingApproval = null;
       this.deps.onInterrupt?.();
       return this.respond('Navi', 'Stopped. Waiting for your next instruction.', 'info', true);
+    }
+
+    // Skydive Skill: Safe Folder Organizer (previews exact moves, requires explicit "yes", never overwrites, logs every move!)
+    const organizeMatch = /^(?:organize|tidy|clean\s+up|sort)\s+(?:my\s+)?(?:folder\s+)?(downloads|desktop|documents)$/i.exec(text);
+    if (organizeMatch) {
+      const folderKey = organizeMatch[1].toLowerCase();
+      const targetDir = this.resolveFolder(folderKey);
+      if (!targetDir) {
+        return this.respond('Navi', `Could not locate your ${folderKey} folder.`, 'warn');
+      }
+      const entries = fs.readdirSync(targetDir, { withFileTypes: true }).filter((e) => {
+        if (!e.isFile()) return false;
+        const n = e.name.toLowerCase();
+        if (n.startsWith('.') || n === 'desktop.ini' || n === 'organized-log.txt' || n.endsWith('.lnk')) return false;
+        return true;
+      });
+      if (entries.length === 0) {
+        return this.respond('Navi', `Your ${folderKey} folder is already tidy (no loose top-level files).`);
+      }
+      const counts = new Map<string, number>();
+      const plan = entries.map((e) => {
+        const cat = classifyFileCategory(e.name);
+        counts.set(cat, (counts.get(cat) ?? 0) + 1);
+        return { name: e.name, cat };
+      });
+      const summaryParts = Array.from(counts.entries()).map(([cat, n]) => `${n} → ${cat}`);
+      this.pendingApproval = {
+        summary: `Organize ${plan.length} files in ${folderKey}`,
+        expiresAt: Date.now() + 60_000,
+        execute: async () => {
+          const logLines: string[] = [`Organized ${new Date().toISOString()}:`];
+          let moved = 0;
+          for (const item of plan) {
+            const src = path.join(targetDir, item.name);
+            if (!fs.existsSync(src)) continue;
+            const destDir = path.join(targetDir, item.cat);
+            fs.mkdirSync(destDir, { recursive: true });
+            const dest = uniqueDestPath(destDir, item.name);
+            fs.renameSync(src, dest);
+            logLines.push(`- ${item.name} -> ${item.cat}/${path.basename(dest)}`);
+            moved += 1;
+          }
+          fs.appendFileSync(path.join(targetDir, 'organized-log.txt'), `${logLines.join('\n')}\n\n`, 'utf8');
+          return this.respond(
+            `${tag} Organized ${folderKey}`,
+            `Moved ${moved} file(s) safely (${summaryParts.join(', ')}). Saved move list in organized-log.txt.`,
+          );
+        },
+      };
+      return this.respond(
+        `${tag} Approval needed`,
+        `Ready to sort ${plan.length} file(s) in ${folderKey}: ${summaryParts.join(', ')}. Say "yes" to organize or "no" to cancel.`,
+        'warn',
+        true,
+      );
+    }
+
+    // Skydive Skill: Reminders & Deadlines
+    if (lower === 'reminders' || lower === 'list reminders' || lower === 'show reminders') {
+      const now = Date.now();
+      const active = this.reminders.filter((r) => r.dueAt > now);
+      if (active.length === 0) {
+        return this.respond('Reminders', 'No active reminders. Try "remind me in 10m to join standup".');
+      }
+      const body = active
+        .map((r, i) => `${i + 1}. ${r.label} (in ${Math.max(1, Math.round((r.dueAt - now) / 1000))}s)`)
+        .join('\n');
+      return this.respond(`Reminders (${active.length})`, body, 'info', false);
+    }
+    const remindMatch =
+      /^(?:remind\s+me\s+in|set\s+(?:a\s+)?reminder\s+in)\s+(\d+)\s*(s|sec|secs|second|seconds|m|min|mins|minute|minutes|h|hr|hrs|hour|hours)\s+(?:to|about|for)\s+(.+)$/i.exec(
+        text,
+      ) ??
+      /^(?:add\s+)?reminder\s+(.+?)\s+in\s+(\d+)\s*(s|sec|secs|second|seconds|m|min|mins|minute|minutes|h|hr|hrs|hour|hours)$/i.exec(
+        text,
+      );
+    if (remindMatch) {
+      const firstIsNum = /^\d+$/.test(remindMatch[1]);
+      const amount = Number(firstIsNum ? remindMatch[1] : remindMatch[2]);
+      const unit = (firstIsNum ? remindMatch[2] : remindMatch[3]).toLowerCase();
+      const taskLabel = (firstIsNum ? remindMatch[3] : remindMatch[1]).trim();
+      const mult = unit.startsWith('h') ? 3_600_000 : unit.startsWith('m') ? 60_000 : 1000;
+      const ms = Math.min(amount * mult, 24 * 3_600_000);
+      if (ms <= 0 || !taskLabel) return this.respond('Navi', 'Specify a valid time and reminder text.', 'warn');
+      const id = ++this.reminderSeq;
+      const dueAt = Date.now() + ms;
+      const handle = setTimeout(() => {
+        const idx = this.reminders.findIndex((r) => r.id === id);
+        if (idx >= 0) this.reminders.splice(idx, 1);
+        this.timers.delete(handle);
+        this.respond('Navi Reminder', `Reminder: ${taskLabel}`, 'warn', true);
+      }, ms);
+      handle.unref?.();
+      this.timers.add(handle);
+      this.reminders.push({ id, label: taskLabel, dueAt, handle });
+      return this.respond(`${tag} Reminder set`, `I'll remind you to "${taskLabel}" in ${amount}${unit[0]}.`);
+    }
+
+    // Skydive Skill: Verified CSV / Spreadsheet Summary
+    const csvMatch = /^(?:summarize|analyse|analyze|total|stats\s+for)\s+(?:csv|spreadsheet|sheet)\s+(.+)$/i.exec(text);
+    if (csvMatch) {
+      const csvPath = this.resolveSafeReadFile(csvMatch[1]);
+      if (!csvPath || path.extname(csvPath).toLowerCase() !== '.csv') {
+        return this.respond('Navi', `Could not find CSV file "${csvMatch[1].trim()}" in Documents, Desktop, or Downloads.`, 'warn');
+      }
+      const raw = fs.readFileSync(csvPath, 'utf8');
+      const summary = summarizeCsvText(raw);
+      const lines = [
+        `${path.basename(csvPath)}: ${summary.rows} row(s), ${summary.cols.length} column(s) (${summary.cols.join(', ')})`,
+        ...(summary.stats.length > 0 ? summary.stats : ['No numeric columns detected.']),
+      ];
+      return this.respond(`${tag} CSV Summary`, lines.join('\n'), 'info', true);
     }
 
     // Overlay appearance commands ("overlay color purple", "overlay light", "overlay dark", "overlay reset")
@@ -1327,14 +1520,62 @@ export class LocalAssistant {
           if (brainRes.reply) {
             this.respond(`Navi Brain (${brainRes.modelUsed})`, brainRes.reply, 'info', true);
           }
-          for (const action of brainRes.actions) {
-            this.deps.onLog('info', 'Brain action', action);
-            await this.run(action, source, depth + 1);
-            await new Promise((r) => setTimeout(r, 240));
+
+          // Skydive Closed-Loop: Look -> Act -> Verify (stops cleanly after 2 failed attempts or approval pause!)
+          const verifyEnabled = Boolean(cfg.visionEnabled && this.deps.captureScreen && !guideOnly);
+          let completed = 0;
+          for (let i = 0; i < brainRes.actions.length; i++) {
+            const action = brainRes.actions[i];
+            const stepLabel = `Step ${i + 1}/${brainRes.actions.length}: ${action}`;
+            let attempts = 0;
+            let stepOk = false;
+            let awaitingApproval = false;
+
+            while (attempts < 2 && !stepOk) {
+              attempts += 1;
+              const beforeShot =
+                verifyEnabled && !isHeadlessOrAnnotationAction(action)
+                  ? await this.deps.captureScreen!().catch(() => null)
+                  : null;
+
+              this.deps.onLog('info', 'Brain action', attempts > 1 ? `${stepLabel} (retry ${attempts}/2)` : stepLabel);
+              const res = await this.run(action, source, depth + 1);
+
+              // Pause loop immediately if action requires explicit user "yes"/"no" approval!
+              if (this.pendingApproval) {
+                awaitingApproval = true;
+                break;
+              }
+
+              stepOk = res.ok;
+              if (stepOk && beforeShot && this.deps.captureScreen) {
+                await new Promise((r) => setTimeout(r, 550));
+                const afterShot = await this.deps.captureScreen().catch(() => null);
+                if (afterShot && afterShot === beforeShot) {
+                  stepOk = false;
+                  this.deps.onLog('warn', 'Verify check', `Screen did not visibly change after "${action}".`);
+                }
+              }
+            }
+
+            if (awaitingApproval) {
+              return { ok: true, message: `Paused for your approval before running "${action}".` };
+            }
+            if (!stepOk) {
+              return this.respond(
+                'Navi Blocker',
+                `Stopped after 2 failed attempts on "${action}". Check if the target app is focused or Allow Control is enabled.`,
+                'warn',
+                true,
+              );
+            }
+            completed += 1;
+            await new Promise((r) => setTimeout(r, 200));
           }
+
           return {
             ok: true,
-            message: brainRes.reply || `Ran ${brainRes.actions.length} action(s)`,
+            message: brainRes.reply || `Completed ${completed}/${brainRes.actions.length} step(s)`,
           };
         }
       } catch (err) {

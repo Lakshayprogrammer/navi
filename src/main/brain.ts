@@ -121,9 +121,12 @@ Allowed action commands (use exact syntax):
 - Open or close apps, sites, folders:
   - open <any installed app name|youtube|github|gmail|chatgpt|google|calendar|drive|docs|whatsapp|browser|chrome|edge|firefox|brave|notepad|calc|explorer|settings|vscode|terminal|vlc|obs|steam|slack|notion|downloads|desktop|documents|navi folder|https://...>
   - close <app name|chrome|edge|firefox|notepad|calc|vscode|spotify|discord|whatsapp|tab|window>
-- Read & Write instructions:
+- Read, Write, Files, Reminders & CSV:
   - read clipboard | read file <filename.txt> | read screen
   - write <text> | write file <filename.txt>: <content> | append file <filename.txt>: <content>
+  - organize downloads | organize folder <desktop|documents|downloads>
+  - remind me in <N>m to <task> | reminders
+  - summarize csv <filename.csv>
 - Assistant Mute / Silent Mode & Overlay Appearance:
   - mute assistant | unmute assistant | silent mode | speak mode
   - overlay color <purple|cyan|blue|green|amber|pink|red|white> | overlay dark | overlay light | overlay reset

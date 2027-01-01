@@ -357,3 +357,52 @@ test('LocalAssistant enforces Skydive approval gate on overwrite, blocks OTP/pas
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
 });
+
+test('LocalAssistant supports safe Downloads organizer with approval + log, reminders, and CSV summary', async () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'navi-skills-pack-'));
+  const dlDir = path.join(tmpDir, 'Downloads');
+  const docsDir = path.join(tmpDir, 'Documents');
+  fs.mkdirSync(dlDir, { recursive: true });
+  fs.mkdirSync(docsDir, { recursive: true });
+  fs.writeFileSync(path.join(dlDir, 'photo.png'), 'img');
+  fs.writeFileSync(path.join(dlDir, 'report.pdf'), 'pdf');
+  fs.writeFileSync(path.join(docsDir, 'sales.csv'), 'Month,Amount\nJan,100\nFeb,250\nMar,150\n', 'utf8');
+
+  const assistant = new LocalAssistant({
+    notesPath: path.join(tmpDir, 'notes.json'),
+    userHome: tmpDir,
+    ollamaUrl: 'http://127.0.0.1:1',
+    openExternal: async () => {},
+    refreshPreview: async () => {},
+    dispatchDesktop: async () => true,
+    onLabel: () => {},
+    onLog: () => {},
+    getStatusSummary: () => 'ok',
+  });
+
+  try {
+    // 1. Organize downloads previews & waits for explicit "yes"
+    const preview = await assistant.run('organize downloads', 'desktop');
+    assert.match(preview.message, /Say "yes" to organize/i);
+    assert.equal(fs.existsSync(path.join(dlDir, 'photo.png')), true);
+
+    assert.equal((await assistant.run('yes', 'desktop')).ok, true);
+    assert.equal(fs.existsSync(path.join(dlDir, 'Images', 'photo.png')), true);
+    assert.equal(fs.existsSync(path.join(dlDir, 'Documents', 'report.pdf')), true);
+    assert.equal(fs.existsSync(path.join(dlDir, 'organized-log.txt')), true);
+
+    // 2. Reminders
+    assert.equal((await assistant.run('remind me in 5m to join standup', 'phone')).ok, true);
+    assert.match((await assistant.run('reminders', 'desktop')).message, /join standup/);
+
+    // 3. Verified CSV summary
+    const csvRes = await assistant.run('summarize csv sales.csv', 'desktop');
+    assert.equal(csvRes.ok, true);
+    assert.match(csvRes.message, /total=500/);
+    assert.match(csvRes.message, /min=100/);
+    assert.match(csvRes.message, /max=250/);
+  } finally {
+    assistant.dispose();
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
