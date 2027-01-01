@@ -1,3 +1,4 @@
+import fs from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import {
@@ -880,6 +881,7 @@ app.whenReady().then(() => {
     },
     onHearing: (partial) => {
       pushOverlayState({ visible: true, label: `Hearing: ${partial}`, labelTs: Date.now() });
+      naviHub?.broadcast({ type: 'hearing', text: partial });
     },
     onTranscript: (text, confidence) => {
       emitLog('info', `[Voice] "${text}"`, `confidence ${(confidence * 100).toFixed(0)}%`);
@@ -908,6 +910,7 @@ app.whenReady().then(() => {
     },
     onReply: (text) => {
       void voiceEngine?.speak(text);
+      naviHub?.broadcast({ type: 'reply', text });
     },
     onInterrupt: () => {
       voiceEngine?.stopSpeaking();
@@ -916,6 +919,7 @@ app.whenReady().then(() => {
       if (thinking && label) {
         pushOverlayState({ visible: true, label, labelTs: Date.now() });
       }
+      naviHub?.broadcast({ type: 'thinking', active: thinking, label: label ?? '' });
     },
     onSkillsChanged: syncSkillsEverywhere,
     onLog: emitLog,
@@ -924,6 +928,7 @@ app.whenReady().then(() => {
     isGuideOnly: () => !desktopAdapter.isControlEnabled(),
   });
 
+  const hubCredsPath = path.join(app.getPath('userData'), 'navi-hub.bin');
   naviHub = new NaviHub(path.join(__dirname, '..', 'mobile'), {
     getSnapshot: () => ({
       sessionState,
@@ -939,11 +944,31 @@ app.whenReady().then(() => {
       mainWindow?.webContents.send('event:devices', devices);
     },
     onLog: emitLog,
+    loadCredentials: () => {
+      try {
+        if (!fs.existsSync(hubCredsPath) || !safeStorage.isEncryptionAvailable()) return null;
+        return JSON.parse(safeStorage.decryptString(fs.readFileSync(hubCredsPath))) as { token: string; pin: string };
+      } catch {
+        return null;
+      }
+    },
+    saveCredentials: (creds) => {
+      if (!safeStorage.isEncryptionAvailable()) return;
+      fs.writeFileSync(hubCredsPath, safeStorage.encryptString(JSON.stringify(creds)));
+    },
   });
 
   registerIpc();
   createMainWindow();
   createOverlayWindow();
+
+  // Auto-start Phone Hub WebSocket immediately on open so paired phones connect automatically!
+  void naviHub.start().then((status) => {
+    mainWindow?.webContents.send('event:hub', status);
+    emitLog('info', 'WebSocket Hub ready on startup', status.url ?? undefined);
+  }).catch((err) => {
+    emitLog('warn', 'Could not auto-start Phone Hub', err instanceof Error ? err.message : String(err));
+  });
 
   const registered = globalShortcut.register('CommandOrControl+Shift+X', () => {
     desktopAdapter.setControlEnabled(false);

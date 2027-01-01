@@ -1025,4 +1025,13 @@ void (async () => {
   allLogs = await api.listLogs();
   renderFilteredLogs();
   setState('idle');
+
+  // Auto-connect live local session on open so you can talk immediately without clicking Start
+  if (currentMode === 'local' && sourceSelect.value) {
+    void startSession().catch(() => {});
+  }
+  // Refresh Hub QR/PIN badge right after main process auto-starts WebSocket Hub
+  window.setTimeout(() => {
+    void api.getHubStatus().then(updateHubUi).catch(() => {});
+  }, 600);
 })();

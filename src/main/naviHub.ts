@@ -25,11 +25,18 @@ export interface HubSnapshot {
   logs: LogEntry[];
 }
 
+export interface HubCredentials {
+  token: string;
+  pin: string;
+}
+
 export interface NaviHubCallbacks {
   getSnapshot: () => HubSnapshot;
   onRemoteCommand: (cmd: RemoteCommandPayload) => Promise<{ ok: boolean; message?: string }>;
   onDevicesChanged: (devices: ConnectedDevice[]) => void;
   onLog: (level: LogEntry['level'], title: string, detail?: string) => void;
+  loadCredentials?: () => HubCredentials | null;
+  saveCredentials?: (creds: HubCredentials) => void;
 }
 
 const MIME_TYPES: Record<string, string> = {
@@ -152,6 +159,7 @@ export class NaviHub {
   private addresses: string[] = [];
   private failedPinAttempts = 0;
   private pinLockedUntil = 0;
+  private heartbeatTimer: NodeJS.Timeout | null = null;
   private readonly clients = new Map<WebSocket, ConnectedDevice>();
 
   constructor(
@@ -167,6 +175,26 @@ export class NaviHub {
     this.pin = String(crypto.randomInt(100000, 1000000));
     this.failedPinAttempts = 0;
     this.pinLockedUntil = 0;
+    try {
+      this.callbacks.saveCredentials?.({ token: this.token, pin: this.pin });
+    } catch {
+      // ignore credential save errors
+    }
+  }
+
+  private ensureCredentials(): void {
+    if (this.token && this.pin) return;
+    try {
+      const saved = this.callbacks.loadCredentials?.();
+      if (saved && saved.token.length >= 16 && /^\d{6}$/.test(saved.pin)) {
+        this.token = saved.token;
+        this.pin = saved.pin;
+        return;
+      }
+    } catch {
+      // fall through to generate fresh credentials
+    }
+    this.rotateCredentials();
   }
 
   private isAuthorized(req: http.IncomingMessage, urlObj?: URL): boolean {
@@ -238,7 +266,7 @@ export class NaviHub {
     if (this.server) return this.getStatus();
 
     this.addresses = getLanAddresses();
-    this.rotateCredentials();
+    this.ensureCredentials();
     this.qrDataUrl = null;
 
     const server = http.createServer((req, res) => {
@@ -299,6 +327,20 @@ export class NaviHub {
     this.server = server;
     this.wss = wss;
 
+    // Keep idle WebSocket connections alive across Wi-Fi & mobile-data NATs
+    this.heartbeatTimer = setInterval(() => {
+      for (const ws of this.clients.keys()) {
+        if (ws.readyState === WebSocket.OPEN) {
+          try {
+            ws.ping();
+          } catch {
+            // ignore closed socket
+          }
+        }
+      }
+    }, 15_000);
+    this.heartbeatTimer.unref?.();
+
     const status = await this.getStatus();
     this.callbacks.onLog('info', 'Navi Phone Hub started', status.url ?? undefined);
     return status;
@@ -317,6 +359,10 @@ export class NaviHub {
   }
 
   stop(): void {
+    if (this.heartbeatTimer) {
+      clearInterval(this.heartbeatTimer);
+      this.heartbeatTimer = null;
+    }
     for (const ws of this.clients.keys()) {
       try {
         ws.close(1000, 'Hub stopped');

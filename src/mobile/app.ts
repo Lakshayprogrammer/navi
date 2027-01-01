@@ -32,6 +32,7 @@ const SPEAK_KEY = 'navi_mobile_speak';
 const SETTINGS_KEY = 'navi_mobile_settings';
 
 interface MobileSettings {
+  liveTalk: boolean;
   wakeWord: boolean;
   bgMode: boolean;
   notifications: boolean;
@@ -43,6 +44,7 @@ interface MobileSettings {
 
 function loadSettings(): MobileSettings {
   const defaults: MobileSettings = {
+    liveTalk: false,
     wakeWord: false,
     bgMode: false,
     notifications: false,
@@ -54,6 +56,7 @@ function loadSettings(): MobileSettings {
     if (!raw) return defaults;
     const parsed = JSON.parse(raw) as Partial<MobileSettings>;
     return {
+      liveTalk: Boolean(parsed.liveTalk),
       wakeWord: Boolean(parsed.wakeWord),
       bgMode: Boolean(parsed.bgMode),
       notifications: Boolean(parsed.notifications),
@@ -166,6 +169,7 @@ const wakeBadge = $('wakeBadge');
 const wakeStatusText = $('wakeStatusText');
 const bgStatusText = $('bgStatusText');
 const notifStatusText = $('notifStatusText');
+const chkLiveTalk = $<HTMLInputElement>('chkLiveTalk');
 const chkWakeWord = $<HTMLInputElement>('chkWakeWord');
 const chkBgMode = $<HTMLInputElement>('chkBgMode');
 const chkNotifications = $<HTMLInputElement>('chkNotifications');
@@ -226,6 +230,7 @@ let state: Snapshot = {
   logs: [],
 };
 let reconnectTimer: number | null = null;
+let heartbeatTimer: number | null = null;
 let reconnectAttempts = 0;
 let lastConnFailAt = 0;
 const miniMascot = new NaviMascot(miniMascotSlot, { trackPointer: true });
@@ -581,6 +586,16 @@ function connectWs(): void {
 
   socket.onopen = () => {
     reconnectAttempts = 0;
+    if (heartbeatTimer !== null) window.clearInterval(heartbeatTimer);
+    heartbeatTimer = window.setInterval(() => {
+      if (ws && ws.readyState === WebSocket.OPEN) {
+        try {
+          ws.send(JSON.stringify({ type: 'ping' }));
+        } catch {
+          // ignore
+        }
+      }
+    }, 15_000);
     connText.textContent = base.startsWith('https://')
       ? 'Connected to Desktop (HTTPS)'
       : 'Connected to Desktop (LAN)';
@@ -600,11 +615,25 @@ function connectWs(): void {
   socket.onmessage = (event) => {
     try {
       const msg = JSON.parse(String(event.data));
+      if (msg.type === 'pong') return;
       if (msg.type === 'snapshot') applyState(msg.data);
       else if (msg.type === 'state') applyState(msg.data);
       else if (msg.type === 'skills' && Array.isArray(msg.data)) renderSkills(msg.data);
       else if (msg.type === 'log') appendLogRow(msg.data);
       else if (msg.type === 'preview' && msg.dataUrl) applyState({ previewDataUrl: msg.dataUrl });
+      else if (msg.type === 'hearing' && typeof msg.text === 'string') {
+        connText.textContent = `Hearing: ${msg.text.slice(0, 42)}`;
+        setAllMoods('listening');
+      } else if (msg.type === 'thinking') {
+        if (msg.active) {
+          connText.textContent = msg.label || 'Thinking…';
+          setAllMoods('thinking');
+        }
+      } else if (msg.type === 'reply' && typeof msg.text === 'string') {
+        connText.textContent = 'Connected to Desktop';
+        speak(msg.text);
+        setAllMoods('speaking', 2600, settings.liveTalk || settings.wakeWord ? 'listening' : 'idle');
+      }
     } catch {
       // ignore malformed messages
     }
@@ -632,6 +661,10 @@ function connectWs(): void {
   };
 
   socket.onclose = (event) => {
+    if (heartbeatTimer !== null) {
+      window.clearInterval(heartbeatTimer);
+      heartbeatTimer = null;
+    }
     if (event.code === 4001 || event.code === 1008) {
       clearPairing('Pairing expired or rotated. Re-scan QR code from Navi Desktop.');
       return;
@@ -1118,18 +1151,26 @@ function playWakeChime(): void {
 }
 
 function updateWakeUi(): void {
-  wakeBadge.hidden = !settings.wakeWord;
-  miniWakeDot.hidden = !settings.wakeWord;
-  miniBtnWake.classList.toggle('on', settings.wakeWord);
-  miniBtnWake.textContent = settings.wakeWord ? '👂 Wake: ON' : '👂 Hello Navi';
-  miniStatusLabel.textContent = settings.wakeWord ? 'Listening: Hello Navi' : 'Navi Mini';
+  const activeMode = settings.liveTalk || settings.wakeWord;
+  wakeBadge.hidden = !activeMode;
+  wakeBadge.textContent = settings.liveTalk ? 'LIVE TALK' : 'HELLO NAVI';
+  miniWakeDot.hidden = !activeMode;
+  miniBtnWake.classList.toggle('on', activeMode);
+  miniBtnWake.textContent = settings.liveTalk ? '🎙 Live Talk' : settings.wakeWord ? '👂 Wake: ON' : '👂 Hello Navi';
+  miniStatusLabel.textContent = settings.liveTalk
+    ? 'Live Talk (no wake word needed)'
+    : settings.wakeWord
+      ? 'Listening: Hello Navi'
+      : 'Navi Mini';
   wakeStatusText.textContent = !SpeechRecImpl
     ? 'Voice recognition unavailable in this browser.'
-    : settings.wakeWord
-      ? wakeActive
-        ? 'Active — say "Hello Navi, open youtube" anytime.'
-        : 'Starting microphone listener…'
-      : 'Say "Hello Navi", "Hey Navi", or "Ok Navi" to activate hands-free.';
+    : settings.liveTalk
+      ? 'Live Talk ON — speak naturally without repeating "Hello Navi".'
+      : settings.wakeWord
+        ? wakeActive
+          ? 'Active — say "Hello Navi, open youtube" anytime.'
+          : 'Starting microphone listener…'
+        : 'Say "Hello Navi", "Hey Navi", or "Ok Navi" to activate hands-free.';
 }
 
 function stopWakeWord(): void {
@@ -1144,7 +1185,7 @@ function stopWakeWord(): void {
 }
 
 function startWakeWord(): void {
-  if (!settings.wakeWord || !SpeechRecImpl || wakeActive) {
+  if ((!settings.wakeWord && !settings.liveTalk) || !SpeechRecImpl || wakeActive) {
     updateWakeUi();
     return;
   }
@@ -1162,9 +1203,28 @@ function startWakeWord(): void {
         const transcript = res?.[0]?.transcript?.trim() ?? '';
         if (!transcript) continue;
 
+        // Allow pausing Live Talk hands-free
+        if (/\b(?:bye\s+navi|stop\s+listening|go\s+to\s+sleep|sleep\s+navi)\b/i.test(transcript)) {
+          settings.liveTalk = false;
+          chkLiveTalk.checked = false;
+          saveSettings();
+          speak('Okay, pausing live talk.');
+          localLog('info', '[Voice]', 'Live Talk paused');
+          if (!settings.wakeWord) stopWakeWord();
+          else updateWakeUi();
+          continue;
+        }
+
+        // Continuous Live Talk: send EVERY sentence straight over WebSocket (no wake word needed!)
+        if (settings.liveTalk) {
+          setAllMoods('acting', 1600, 'listening');
+          void sendCommand({ text: transcript });
+          continue;
+        }
+
         const now = Date.now();
         if (now < wakeAwaitingCmdUntil) {
-          wakeAwaitingCmdUntil = 0;
+          wakeAwaitingCmdUntil = now + 20_000; // stay in follow-up conversation!
           setAllMoods('acting', 1800, 'listening');
           void sendCommand({ text: transcript });
           continue;
@@ -1175,13 +1235,14 @@ function startWakeWord(): void {
           const rest = (wakeMatch[1] ?? '').trim();
           playWakeChime();
           if (rest) {
+            wakeAwaitingCmdUntil = now + 20_000; // keep conversation open for 20s!
             setAllMoods('acting', 1800, 'listening');
             localLog('info', '[Hello Navi]', rest);
             void sendCommand({ text: rest });
           } else {
-            wakeAwaitingCmdUntil = now + 8000;
-            setAllMoods('listening', 8000, 'listening');
-            localLog('info', '[Hello Navi]', 'Listening for your command…');
+            wakeAwaitingCmdUntil = now + 20_000;
+            setAllMoods('listening', 20_000, 'listening');
+            localLog('info', '[Hello Navi]', 'Listening — keep talking for 20s…');
             speak('Yes? I am listening.');
           }
         }
@@ -1199,8 +1260,8 @@ function startWakeWord(): void {
     rec.onend = () => {
       wakeActive = false;
       wakeRec = null;
-      if (settings.wakeWord && document.visibilityState === 'visible') {
-        wakeRestartTimer = window.setTimeout(() => startWakeWord(), 500);
+      if ((settings.wakeWord || settings.liveTalk) && document.visibilityState === 'visible') {
+        wakeRestartTimer = window.setTimeout(() => startWakeWord(), 450);
       }
       updateWakeUi();
     };
@@ -1291,6 +1352,7 @@ function maybeNotifyBackground(): void {
 }
 
 function applySettingsUi(): void {
+  chkLiveTalk.checked = settings.liveTalk;
   chkWakeWord.checked = settings.wakeWord;
   chkBgMode.checked = settings.bgMode;
   chkNotifications.checked = settings.notifications;
@@ -1319,16 +1381,31 @@ btnShowSettings.addEventListener('click', () => {
 });
 btnCloseSettings.addEventListener('click', () => { settingsCard.hidden = true; });
 
+chkLiveTalk.addEventListener('change', async () => {
+  settings.liveTalk = chkLiveTalk.checked;
+  saveSettings();
+  if (settings.liveTalk) {
+    await requestMediaPermission('audio');
+    startWakeWord();
+    localLog('info', 'Continuous Live Talk ON', 'Speak naturally over WebSocket — say "bye navi" to pause.');
+  } else if (!settings.wakeWord) {
+    stopWakeWord();
+    setAllMoods('idle');
+  }
+  updateWakeUi();
+});
+
 chkWakeWord.addEventListener('change', async () => {
   settings.wakeWord = chkWakeWord.checked;
   saveSettings();
   if (settings.wakeWord) {
     await requestMediaPermission('audio');
     startWakeWord();
-  } else {
+  } else if (!settings.liveTalk) {
     stopWakeWord();
     setAllMoods('idle');
   }
+  updateWakeUi();
 });
 
 chkBgMode.addEventListener('change', () => {
@@ -1559,4 +1636,4 @@ if (token && effectiveHubBase()) {
 
 applySettingsUi();
 void refreshPermissionBadges();
-if (settings.wakeWord) startWakeWord();
+if (settings.wakeWord || settings.liveTalk) startWakeWord();
