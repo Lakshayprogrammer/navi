@@ -40,7 +40,6 @@ public class NaviVoiceHost : IDisposable
     private bool _disposed;
     private readonly System.Globalization.CultureInfo _culture;
     private const int WAKE_WINDOW_MS = 5000;
-    private bool _userSpeakingNow;
     private bool _retriedOnce;
 
     public NaviVoiceHost()
@@ -183,7 +182,6 @@ public class NaviVoiceHost : IDisposable
     {
         lock (_sync)
         {
-            _userSpeakingNow = true;
             if (_awake && _awakeTimer != null)
             {
                 _awakeTimer.Dispose();
@@ -197,7 +195,6 @@ public class NaviVoiceHost : IDisposable
         lock (_sync)
         {
             _awake = true;
-            _userSpeakingNow = false;
             _retriedOnce = false;
             SetAwakeGrammars(true);
             if (_awakeTimer != null) { _awakeTimer.Dispose(); _awakeTimer = null; }
@@ -229,7 +226,6 @@ public class NaviVoiceHost : IDisposable
         bool shouldRetry = false;
         lock (_sync)
         {
-            _userSpeakingNow = false;
             if (_isSpeaking || _disposed || !_awake) return;
             if (!_retriedOnce)
             {
