@@ -166,8 +166,10 @@ function updateCursor(payload: CursorPayload): void {
 }
 
 function updateState(state: OverlayState): void {
-  pillMode.textContent = state.controlEnabled ? 'CTRL' : 'GUIDE';
-  pillMode.classList.toggle('live', state.controlEnabled);
+  const isSilent = state.speakEnabled === false;
+  pillMode.textContent = isSilent ? 'SILENT' : state.controlEnabled ? 'CTRL' : 'GUIDE';
+  pillMode.classList.toggle('live', !isSilent && state.controlEnabled);
+  pillMode.classList.toggle('silent', isSilent);
 
   if (state.label) {
     const mood = inferMoodFromText(state.label);

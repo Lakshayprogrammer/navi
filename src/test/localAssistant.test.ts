@@ -255,3 +255,52 @@ test('LocalAssistant chains "open browser/chrome and play current video", deboun
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
 });
+
+test('LocalAssistant handles Assistant Mute Mode, safe Read/Write files, clipboard, and closeAppByName', async () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'navi-rw-mute-'));
+  const speakStates: boolean[] = [];
+  const closedApps: string[] = [];
+  const assistant = new LocalAssistant({
+    notesPath: path.join(tmpDir, 'notes.json'),
+    userHome: tmpDir,
+    ollamaUrl: 'http://127.0.0.1:1',
+    openExternal: async () => {},
+    readClipboard: () => 'Copied invoice #42',
+    closeAppByName: async (name) => {
+      closedApps.push(name);
+      return true;
+    },
+    onSetSpeak: (en) => {
+      speakStates.push(en);
+    },
+    refreshPreview: async () => {},
+    dispatchDesktop: async () => true,
+    onLabel: () => {},
+    onLog: () => {},
+    getStatusSummary: () => 'ok',
+  });
+
+  try {
+    assert.equal((await assistant.run('silent mode', 'phone')).ok, true);
+    assert.equal((await assistant.run('speak mode', 'desktop')).ok, true);
+    assert.deepEqual(speakStates, [false, true]);
+
+    assert.match((await assistant.run('read clipboard', 'desktop')).message, /invoice #42/);
+
+    assert.equal((await assistant.run('write file todo.txt: Buy coffee', 'desktop')).ok, true);
+    assert.equal((await assistant.run('append file todo.txt: Ship Navi', 'desktop')).ok, true);
+    const readRes = await assistant.run('read file todo.txt', 'phone');
+    assert.equal(readRes.ok, true);
+    assert.match(readRes.message, /Buy coffee/);
+    assert.match(readRes.message, /Ship Navi/);
+
+    assert.equal((await assistant.run('write file evil.exe: nope', 'desktop')).ok, false);
+    assert.equal((await assistant.run('read file ../.env', 'desktop')).ok, false);
+
+    assert.equal((await assistant.run('close spotify_alt', 'desktop')).ok, true);
+    assert.equal(closedApps[0], 'spotify_alt');
+  } finally {
+    assistant.dispose();
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});

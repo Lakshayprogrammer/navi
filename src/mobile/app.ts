@@ -18,6 +18,7 @@ interface NaviSkill {
 interface Snapshot {
   sessionState: string;
   muted: boolean;
+  speakEnabled?: boolean;
   controlEnabled: boolean;
   signedIn: boolean;
   previewDataUrl: string | null;
@@ -282,7 +283,8 @@ function speak(text: string): void {
 }
 
 function updateSpeakButton(): void {
-  btnToggleSpeak.textContent = speakEnabled ? 'Voice: ON' : 'Voice: OFF';
+  btnToggleSpeak.textContent = speakEnabled ? 'Sound: ON' : 'Sound: MUTED';
+  btnToggleSpeak.classList.toggle('danger', !speakEnabled);
 }
 
 function renderPresets(): void {
@@ -383,6 +385,16 @@ function renderSkills(skills: NaviSkill[]): void {
 
 function applyState(next: Partial<Snapshot>): void {
   state = { ...state, ...next };
+  if (typeof next.speakEnabled === 'boolean' && next.speakEnabled !== speakEnabled) {
+    speakEnabled = next.speakEnabled;
+    settings.speak = speakEnabled;
+    chkSpeakReplies.checked = speakEnabled;
+    if (!speakEnabled && 'speechSynthesis' in window) {
+      try { window.speechSynthesis.cancel(); } catch {}
+    }
+    saveSettings();
+    updateSpeakButton();
+  }
   stateBadge.textContent = state.sessionState;
   stateBadge.className = `pill ${state.sessionState === 'active' ? 'active' : state.sessionState === 'connecting' ? 'warn' : ''}`;
   if (state.sessionState === 'connecting') mobileMascot.setMood('thinking');
@@ -1092,8 +1104,14 @@ btnToggleSpeak.addEventListener('click', () => {
   speakEnabled = !speakEnabled;
   settings.speak = speakEnabled;
   chkSpeakReplies.checked = speakEnabled;
+  if (!speakEnabled && 'speechSynthesis' in window) {
+    try { window.speechSynthesis.cancel(); } catch {}
+  }
   saveSettings();
   updateSpeakButton();
+  if (isConnectedToDesktop()) {
+    void sendCommand({ action: speakEnabled ? 'speak_unmute' : 'speak_mute' });
+  }
 });
 
 // ============================================================================
@@ -1441,8 +1459,14 @@ chkMiniMascot.addEventListener('change', () => {
 chkSpeakReplies.addEventListener('change', () => {
   settings.speak = chkSpeakReplies.checked;
   speakEnabled = settings.speak;
+  if (!speakEnabled && 'speechSynthesis' in window) {
+    try { window.speechSynthesis.cancel(); } catch {}
+  }
   saveSettings();
   updateSpeakButton();
+  if (isConnectedToDesktop()) {
+    void sendCommand({ action: speakEnabled ? 'speak_unmute' : 'speak_mute' });
+  }
 });
 
 btnPermMic.addEventListener('click', () => void requestMediaPermission('audio'));

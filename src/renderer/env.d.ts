@@ -64,6 +64,7 @@ export interface OverlayState {
   visible: boolean;
   sessionState: SessionState;
   muted: boolean;
+  speakEnabled?: boolean;
   controlEnabled: boolean;
   label: string;
   labelTs: number;
@@ -236,6 +237,7 @@ export interface NaviApi {
   onEmergencyStop: (cb: () => void) => () => void;
   onRemoteStart: (cb: (task: string) => void) => () => void;
   onSetMuted: (cb: (muted: boolean) => void) => () => void;
+  onSpeakChanged: (cb: (enabled: boolean) => void) => () => void;
   onVoiceStatus: (cb: (info: { status: 'idle' | 'listening' | 'error'; detail?: string }) => void) => () => void;
   onDevicesChanged: (cb: (devices: ConnectedDevice[]) => void) => () => void;
   onTunnelChanged: (cb: (info: TunnelStatusInfo) => void) => () => void;

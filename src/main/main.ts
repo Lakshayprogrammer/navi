@@ -286,12 +286,23 @@ async function applyDiagnosticFix(fixId: DiagnosticFixId): Promise<{ ok: boolean
   }
 }
 
+function setSpeakSynced(enabled: boolean): boolean {
+  const next = Boolean(enabled);
+  voiceEngine?.setSpeakEnabled(next);
+  mainWindow?.webContents.send('event:speakChanged', next);
+  pushOverlayState({ speakEnabled: next });
+  broadcastHubState();
+  emitLog('info', next ? 'Assistant voice ON' : 'Assistant audio muted (Silent Mode)');
+  return next;
+}
+
 function broadcastHubState(): void {
   naviHub?.broadcast({
     type: 'state',
     data: {
       sessionState,
       muted: micMuted,
+      speakEnabled: voiceEngine?.isSpeakEnabled() ?? true,
       controlEnabled: desktopAdapter?.isControlEnabled() ?? false,
       signedIn: authManager?.getStatus().signedIn ?? false,
     },
@@ -347,6 +358,12 @@ async function handleRemoteCommand(cmd: RemoteCommandPayload): Promise<{ ok: boo
         pushOverlayState({ muted: false });
         broadcastHubState();
         return { ok: true, message: 'Unmuted' };
+      case 'speak_mute':
+        setSpeakSynced(false);
+        return { ok: true, message: 'Assistant audio muted (Silent Mode)' };
+      case 'speak_unmute':
+        setSpeakSynced(true);
+        return { ok: true, message: 'Assistant voice unmuted' };
       case 'control_on':
         desktopAdapter.setControlEnabled(true);
         mainWindow?.webContents.send('event:control', true);
@@ -696,8 +713,7 @@ function registerIpc(): void {
     broadcastHubState();
   });
   ipcMain.handle('voice:setSpeak', (_event, enabled: boolean) => {
-    voiceEngine.setSpeakEnabled(Boolean(enabled));
-    return voiceEngine.isSpeakEnabled();
+    return setSpeakSynced(Boolean(enabled));
   });
 
   // Start local session (no sign-in needed!)
@@ -909,6 +925,10 @@ app.whenReady().then(() => {
     openExternal: (url) => shell.openExternal(url),
     openPath: (targetPath) => shell.openPath(targetPath),
     copyToClipboard: (text) => clipboard.writeText(text),
+    readClipboard: () => clipboard.readText(),
+    onSetSpeak: (enabled) => {
+      setSpeakSynced(enabled);
+    },
     refreshPreview: refreshDesktopPreview,
     dispatchDesktop: (method, params) => desktopAdapter.dispatch(method, params),
     onLabel: (text) => pushOverlayState({ label: text, labelTs: Date.now() }),
@@ -943,6 +963,7 @@ app.whenReady().then(() => {
     getSnapshot: () => ({
       sessionState,
       muted: micMuted,
+      speakEnabled: voiceEngine?.isSpeakEnabled() ?? true,
       controlEnabled: desktopAdapter.isControlEnabled(),
       signedIn: authManager.getStatus().signedIn,
       previewDataUrl: latestPreviewDataUrl,

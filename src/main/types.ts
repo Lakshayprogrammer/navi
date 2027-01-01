@@ -58,6 +58,7 @@ export interface OverlayState {
   visible: boolean;
   sessionState: SessionState;
   muted: boolean;
+  speakEnabled?: boolean;
   controlEnabled: boolean;
   label: string;
   labelTs: number;
@@ -116,7 +117,16 @@ export interface PhoneHubStatus {
   addresses: string[];
 }
 
-export type RemoteAction = 'start' | 'stop' | 'mute' | 'unmute' | 'control_on' | 'control_off' | 'refresh_preview';
+export type RemoteAction =
+  | 'start'
+  | 'stop'
+  | 'mute'
+  | 'unmute'
+  | 'speak_mute'
+  | 'speak_unmute'
+  | 'control_on'
+  | 'control_off'
+  | 'refresh_preview';
 
 export interface RemoteCommandPayload {
   source: 'phone' | 'desktop';

@@ -119,8 +119,13 @@ Allowed action commands (use exact syntax):
   - arrow <x1>,<y1>,<x2>,<y2> <optional label>
   - clear annotations
 - Open or close apps, sites, folders:
-  - open <youtube|github|gmail|chatgpt|google|calendar|drive|docs|whatsapp|browser|chrome|edge|firefox|brave|notepad|calc|explorer|settings|vscode|terminal|downloads|desktop|documents|navi folder|https://...>
-  - close <chrome|edge|firefox|notepad|calc|vscode|spotify|discord|whatsapp|tab|window>
+  - open <any installed app name|youtube|github|gmail|chatgpt|google|calendar|drive|docs|whatsapp|browser|chrome|edge|firefox|brave|notepad|calc|explorer|settings|vscode|terminal|vlc|obs|steam|slack|notion|downloads|desktop|documents|navi folder|https://...>
+  - close <app name|chrome|edge|firefox|notepad|calc|vscode|spotify|discord|whatsapp|tab|window>
+- Read & Write instructions:
+  - read clipboard | read file <filename.txt> | read screen
+  - write <text> | write file <filename.txt>: <content> | append file <filename.txt>: <content>
+- Assistant Mute / Silent Mode (syncs Desktop + Phone):
+  - mute assistant | unmute assistant | silent mode | speak mode
 - Deep Windows Settings:
   - open <wifi|bluetooth|sound|display|brightness|battery|power|privacy|security|microphone|camera|apps|startup|update|storage|notifications|dark mode|theme|wallpaper|language|keyboard|mouse|date|accounts> settings
 - YouTube & multi-site search:

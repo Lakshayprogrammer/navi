@@ -18,6 +18,7 @@ import type {
 export interface HubSnapshot {
   sessionState: SessionState;
   muted: boolean;
+  speakEnabled?: boolean;
   controlEnabled: boolean;
   signedIn: boolean;
   previewDataUrl: string | null;
@@ -53,6 +54,8 @@ const VALID_ACTIONS = new Set<RemoteAction>([
   'stop',
   'mute',
   'unmute',
+  'speak_mute',
+  'speak_unmute',
   'control_on',
   'control_off',
   'refresh_preview',

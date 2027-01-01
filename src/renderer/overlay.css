@@ -123,3 +123,9 @@ html, body {
   background: rgba(251, 191, 36, 0.14);
   border-color: rgba(251, 191, 36, 0.55);
 }
+
+.mode.silent {
+  color: #fb7185;
+  background: rgba(251, 113, 133, 0.16);
+  border-color: rgba(251, 113, 133, 0.55);
+}

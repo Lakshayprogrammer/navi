@@ -18,7 +18,10 @@ export interface LocalAssistantDeps {
   openExternal: (url: string) => Promise<void>;
   openPath?: (targetPath: string) => Promise<string>;
   copyToClipboard?: (text: string) => void;
+  readClipboard?: () => string | Promise<string>;
   closeProcess?: (imageName: string) => Promise<boolean>;
+  closeAppByName?: (appName: string) => Promise<boolean>;
+  onSetSpeak?: (enabled: boolean) => void;
   refreshPreview: () => Promise<void>;
   dispatchDesktop: (method: string, params: Record<string, unknown>) => Promise<boolean>;
   onLabel: (text: string) => void;
@@ -83,7 +86,26 @@ const WIN_APPS: Record<string, AppTarget> = {
   clock: { cmd: '', args: [], url: 'ms-clock:' },
   camera: { cmd: '', args: [], url: 'microsoft.windows.camera:', processName: 'WindowsCamera.exe' },
   'snipping tool': { cmd: '', args: [], url: 'ms-screenclip:' },
+  vlc: { cmd: 'cmd.exe', args: ['/c', 'start', '', 'vlc'], processName: 'vlc.exe' },
+  obs: { cmd: 'cmd.exe', args: ['/c', 'start', '', 'obs64'], processName: 'obs64.exe' },
+  steam: { cmd: 'cmd.exe', args: ['/c', 'start', '', 'steam://open/main'], processName: 'steam.exe' },
+  postman: { cmd: 'cmd.exe', args: ['/c', 'start', '', 'postman://'], processName: 'Postman.exe' },
+  slack: { cmd: 'cmd.exe', args: ['/c', 'start', '', 'slack://'], processName: 'slack.exe' },
+  notion: { cmd: 'cmd.exe', args: ['/c', 'start', '', 'notion://'], processName: 'Notion.exe' },
+  photos: { cmd: '', args: [], url: 'ms-photos:', processName: 'Microsoft.Photos.exe' },
+  store: { cmd: '', args: [], url: 'ms-windows-store:', processName: 'WinStore.App.exe' },
+  'microsoft store': { cmd: '', args: [], url: 'ms-windows-store:', processName: 'WinStore.App.exe' },
+  'sticky notes': { cmd: '', args: [], url: 'ms-stickynotes:' },
+  onenote: { cmd: 'cmd.exe', args: ['/c', 'start', '', 'onenote:'], processName: 'ONENOTE.EXE' },
+  anydesk: { cmd: 'cmd.exe', args: ['/c', 'start', '', 'anydesk'], processName: 'AnyDesk.exe' },
 };
+
+const SAFE_READ_EXTS = new Set(['.txt', '.md', '.csv', '.json', '.log', '.js', '.ts', '.py', '.html', '.css', '.xml']);
+const SAFE_WRITE_EXTS = new Set(['.txt', '.md', '.csv', '.json', '.log', '.html', '.css', '.js', '.ts', '.py']);
+const PROTECTED_PROCS = new Set([
+  'explorer', 'winlogon', 'csrss', 'svchost', 'dwm', 'lsass', 'services', 'smss', 'system',
+  'electron', 'node', 'cmd', 'powershell', 'windowsterminal',
+]);
 
 const SITE_SHORTCUTS: Record<string, string> = {
   youtube: 'https://www.youtube.com',
@@ -301,6 +323,72 @@ function defaultCloseProcess(imageName: string): Promise<boolean> {
   });
 }
 
+function defaultCloseAppByName(appName: string): Promise<boolean> {
+  const safe = appName.replace(/[^a-zA-Z0-9 ._-]/g, '').trim();
+  if (safe.length < 2) return Promise.resolve(false);
+  const ps = `
+$target = '${safe.toLowerCase()}';
+$blocked = @(${Array.from(PROTECTED_PROCS).map((p) => `'${p}'`).join(',')});
+$p = Get-Process | Where-Object {
+  $_.MainWindowHandle -ne 0 -and
+  $blocked -notcontains $_.ProcessName.ToLower() -and
+  ($_.ProcessName.ToLower() -eq $target -or $_.ProcessName.ToLower().Contains($target) -or $_.MainWindowTitle.ToLower().Contains($target))
+} | Select-Object -First 1;
+if ($null -eq $p) { exit 2 }
+$ok = $p.CloseMainWindow();
+if ($ok) { exit 0 } else { exit 1 }
+`;
+  return new Promise((resolve) => {
+    const child = spawn('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', ps], {
+      stdio: 'ignore',
+      windowsHide: true,
+    });
+    child.on('close', (code) => resolve(code === 0));
+    child.on('error', () => resolve(false));
+  });
+}
+
+function findStartMenuShortcut(appName: string, userHome: string): string | null {
+  const needle = appName.trim().toLowerCase().replace(/[^a-z0-9]+/g, '');
+  if (needle.length < 2) return null;
+  const roots = [
+    path.join(process.env.APPDATA ?? path.join(userHome, 'AppData', 'Roaming'), 'Microsoft', 'Windows', 'Start Menu', 'Programs'),
+    path.join(process.env.ProgramData ?? 'C:\\ProgramData', 'Microsoft', 'Windows', 'Start Menu', 'Programs'),
+  ];
+  const stack = [...roots];
+  let visited = 0;
+  while (stack.length > 0 && visited < 800) {
+    const dir = stack.pop()!;
+    if (!fs.existsSync(dir)) continue;
+    let entries: fs.Dirent[];
+    try {
+      entries = fs.readdirSync(dir, { withFileTypes: true });
+    } catch {
+      continue;
+    }
+    for (const e of entries) {
+      visited += 1;
+      const full = path.join(dir, e.name);
+      if (e.isDirectory()) {
+        stack.push(full);
+      } else if (e.isFile() && /\.lnk$/i.test(e.name)) {
+        const base = e.name.replace(/\.lnk$/i, '').toLowerCase().replace(/[^a-z0-9]+/g, '');
+        if (base === needle || base.includes(needle)) return full;
+      }
+    }
+  }
+  return null;
+}
+
+function sanitizeFileName(raw: string): string | null {
+  const base = path.basename(raw.trim()).replace(/[<>:"/\\|?*\x00-\x1f]/g, '').trim();
+  if (!base || base === '.' || base === '..') return null;
+  const ext = path.extname(base).toLowerCase();
+  if (!ext) return `${base}.txt`;
+  if (!SAFE_WRITE_EXTS.has(ext)) return null;
+  return base;
+}
+
 export class LocalAssistant {
   private readonly timers = new Set<NodeJS.Timeout>();
   private readonly userHome: string;
@@ -308,6 +396,7 @@ export class LocalAssistant {
   private readonly resolveYouTubeVideo: (query: string) => Promise<string | null>;
   private readonly resolveYouTubeVideos: (query: string) => Promise<string[]>;
   private readonly closeProcess: (imageName: string) => Promise<boolean>;
+  private readonly closeAppByName: (appName: string) => Promise<boolean>;
   private lastYouTubeVideos: string[] = [];
   private lastYouTubeQuery = '';
   private lastTopCmd = '';
@@ -326,6 +415,32 @@ export class LocalAssistant {
           }
         : fetchYouTubeVideoUrls);
     this.closeProcess = deps.closeProcess ?? defaultCloseProcess;
+    this.closeAppByName = deps.closeAppByName ?? defaultCloseAppByName;
+  }
+
+  private resolveSafeReadFile(rawName: string): string | null {
+    const trimmed = rawName.trim().replace(/^["']|["']$/g, '');
+    if (!trimmed || trimmed.includes('..')) return null;
+    const baseName = path.basename(trimmed);
+    const ext = path.extname(baseName).toLowerCase();
+    if (ext && !SAFE_READ_EXTS.has(ext)) return null;
+    const candidates = ext ? [baseName] : [`${baseName}.txt`, `${baseName}.md`, baseName];
+    const dirs = [
+      path.join(this.userHome, 'Documents', 'Navi Files'),
+      path.join(this.userHome, 'Documents'),
+      path.join(this.userHome, 'Desktop'),
+      path.join(this.userHome, 'Downloads'),
+    ];
+    for (const dir of dirs) {
+      for (const name of candidates) {
+        const full = path.join(dir, name);
+        if (fs.existsSync(full) && fs.statSync(full).isFile()) {
+          const realExt = path.extname(full).toLowerCase();
+          if (SAFE_READ_EXTS.has(realExt)) return full;
+        }
+      }
+    }
+    return null;
   }
 
   private respond(title: string, message: string, level: LogLevel = 'info', speak = true): LocalCommandResult {
@@ -474,6 +589,65 @@ export class LocalAssistant {
           message: `Completed ${okCount}/${chainParts.length} steps. ${lastMsg}`,
         };
       }
+    }
+
+    // Assistant Audio Mute / Silent Mode (synced across Desktop + Phone!)
+    if (/^(?:mute\s+(?:assistant|navi|voice|speech|reply|replies|yourself)|silent\s+mode|quiet\s+mode|be\s+quiet|shh+|enable\s+mute\s+mode|turn\s+on\s+mute\s+mode)$/.test(lower)) {
+      this.deps.onSetSpeak?.(false);
+      return this.respond(`${tag} Silent Mode ON`, 'Assistant audio muted on Desktop and Phone.', 'info', false);
+    }
+    if (/^(?:unmute\s+(?:assistant|navi|voice|speech|reply|replies|yourself)|speak\s+mode|sound\s+on|talk\s+again|disable\s+mute\s+mode|turn\s+off\s+mute\s+mode)$/.test(lower)) {
+      this.deps.onSetSpeak?.(true);
+      return this.respond(`${tag} Sound ON`, 'Assistant voice is back on.', 'info', true);
+    }
+
+    // Safe READ instructions: clipboard & local text files
+    if (/^read\s+(?:my\s+)?(?:clipboard|what\s+i\s+copied|copied\s+text)$/.test(lower)) {
+      const clip = ((await this.deps.readClipboard?.()) ?? '').trim();
+      if (!clip) return this.respond('Navi', 'Your clipboard is empty.', 'info', true);
+      return this.respond(`${tag} Clipboard`, clip.slice(0, 600), 'info', true);
+    }
+    const readFileMatch = /^(?:read|open\s+and\s+read)\s+(?:file|doc|document)\s+(.+)$/i.exec(text);
+    if (readFileMatch) {
+      const filePath = this.resolveSafeReadFile(readFileMatch[1]);
+      if (!filePath) {
+        return this.respond('Navi', `Could not find a readable text file named "${readFileMatch[1].trim()}" in Documents, Desktop, or Downloads.`, 'warn');
+      }
+      const stat = fs.statSync(filePath);
+      if (stat.size > 20 * 1024) {
+        const chunk = fs.readFileSync(filePath, 'utf8').slice(0, 1500);
+        return this.respond(`${tag} Read ${path.basename(filePath)}`, `${chunk}\n…(truncated)`, 'info', true);
+      }
+      const content = fs.readFileSync(filePath, 'utf8').trim();
+      return this.respond(`${tag} Read ${path.basename(filePath)}`, content || '(File is empty)', 'info', true);
+    }
+
+    // Safe WRITE / APPEND file instructions inside Documents\Navi Files\
+    const writeFileMatch =
+      /^(?:write|create|save)\s+(?:to\s+)?file\s+([^\s:]+?)\s*(?::|\bwith\b|\bcontent\b)\s*(.+)$/i.exec(text);
+    if (writeFileMatch) {
+      const safeName = sanitizeFileName(writeFileMatch[1]);
+      if (!safeName) {
+        return this.respond('Navi', `Unsafe or unsupported file name: "${writeFileMatch[1]}". Use .txt, .md, .csv, or .json.`, 'warn');
+      }
+      const dir = path.join(this.userHome, 'Documents', 'Navi Files');
+      fs.mkdirSync(dir, { recursive: true });
+      const target = path.join(dir, safeName);
+      fs.writeFileSync(target, writeFileMatch[2].trim(), 'utf8');
+      return this.respond(`${tag} Wrote file`, `Saved ${safeName} in Documents\\Navi Files.`);
+    }
+
+    const appendFileMatch = /^(?:append|add)\s+(?:to\s+)?file\s+([^\s:]+?)\s*(?::|\bwith\b)\s*(.+)$/i.exec(text);
+    if (appendFileMatch) {
+      const safeName = sanitizeFileName(appendFileMatch[1]);
+      if (!safeName) {
+        return this.respond('Navi', `Unsafe or unsupported file name: "${appendFileMatch[1]}".`, 'warn');
+      }
+      const dir = path.join(this.userHome, 'Documents', 'Navi Files');
+      fs.mkdirSync(dir, { recursive: true });
+      const target = path.join(dir, safeName);
+      fs.appendFileSync(target, `${appendFileMatch[2].trim()}\n`, 'utf8');
+      return this.respond(`${tag} Updated file`, `Added text to ${safeName} in Documents\\Navi Files.`);
     }
 
     // Safe confirm-to-send shortcut (pastes drafted chat/email & hits Enter when Control is enabled!)
@@ -630,7 +804,12 @@ export class LocalAssistant {
           ok ? 'info' : 'warn',
         );
       }
-      return this.respond('Navi', `I can't safely close "${targetKey}". Try "close chrome", "close notepad", or "close window".`, 'warn');
+      // Graceful close fallback for any other visible user app (never touches system processes)
+      const closedByTitle = await this.closeAppByName(targetKey);
+      if (closedByTitle) {
+        return this.respond(`${tag} Closed ${targetKey}`, `Closed ${targetKey}.`);
+      }
+      return this.respond('Navi', `Could not find a running window matching "${targetKey}". Try "close chrome", "close notepad", or "close window".`, 'warn');
     }
 
     // WhatsApp direct chat composer (pre-filled, safe!)
@@ -950,6 +1129,15 @@ export class LocalAssistant {
         return this.respond(`${tag} Opened folder`, `Opening folder ${folderPath}`);
       }
 
+      // Dynamic Start Menu shortcut discovery (opens ANY installed desktop app safely!)
+      if (process.platform === 'win32' && this.deps.openPath) {
+        const shortcut = findStartMenuShortcut(rawTarget, this.userHome);
+        if (shortcut) {
+          await this.deps.openPath(shortcut);
+          return this.respond(`${tag} Opened ${rawTarget}`, `Opening ${rawTarget}.`);
+        }
+      }
+
       if (/^[a-z0-9-]+(\.[a-z0-9-]+)+(\/.*)?$/i.test(rawTarget)) {
         await this.deps.openExternal(`https://${rawTarget}`);
         return this.respond(`${tag} Opened URL`, `Opening ${rawTarget}`);
@@ -977,7 +1165,7 @@ export class LocalAssistant {
       });
       return { ok, message: ok ? `Processed ${button} click` : 'Click failed' };
     }
-    const typeMatch = /^(?:type|write)\s+(.+)$/i.exec(text);
+    const typeMatch = /^(?:type|write\s+down|write|dictate)\s+(.+)$/i.exec(text);
     if (typeMatch) {
       const ok = await this.deps.dispatchDesktop('type_text', { text: typeMatch[1] });
       return { ok, message: ok ? 'Typed text' : 'Type failed' };

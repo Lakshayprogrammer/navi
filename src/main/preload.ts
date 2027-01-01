@@ -108,6 +108,7 @@ const naviApi = {
   onEmergencyStop: (cb: () => void) => subscribe<void>('event:emergencyStop', cb),
   onRemoteStart: (cb: (task: string) => void) => subscribe<string>('event:remoteStart', cb),
   onSetMuted: (cb: (muted: boolean) => void) => subscribe<boolean>('event:setMuted', cb),
+  onSpeakChanged: (cb: (enabled: boolean) => void) => subscribe<boolean>('event:speakChanged', cb),
   onVoiceStatus: (cb: (info: { status: 'idle' | 'listening' | 'error'; detail?: string }) => void) =>
     subscribe('event:voiceStatus', cb),
   onDevicesChanged: (cb: (devices: ConnectedDevice[]) => void) => subscribe<ConnectedDevice[]>('event:devices', cb),

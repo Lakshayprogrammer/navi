@@ -1001,6 +1001,12 @@ api.onSetMuted((nextMuted) => {
   muted = nextMuted;
   updateMuteUi();
 });
+api.onSpeakChanged((enabled) => {
+  chkSpeak.checked = enabled;
+  if (!enabled) {
+    setMascotMood('idle', 'Silent Mode — assistant audio muted', 2200);
+  }
+});
 api.onVoiceStatus(({ status, detail }) => {
   if (currentMode === 'local' && sessionState === 'active') {
     if (status === 'listening') setMascotMood('listening', detail || 'Listening (5s)…');
