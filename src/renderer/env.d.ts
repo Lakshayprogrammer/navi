@@ -125,6 +125,15 @@ export interface VoiceSettingsInfo {
   lang: TinyAsrLang;
 }
 
+export interface VoiceprintProfileInfo {
+  enabled: boolean;
+  ownerName: string;
+  threshold: number;
+  embedding: number[];
+  samples: number;
+  enrolledAt: number;
+}
+
 export interface TinyAsrStatusInfo {
   available: boolean;
   dir: string;
@@ -233,6 +242,9 @@ export interface NaviApi {
   setSpeakEnabled: (enabled: boolean) => Promise<boolean>;
   getVoiceSettings: () => Promise<VoiceSettingsInfo>;
   setVoiceSettings: (patch: Partial<VoiceSettingsInfo>) => Promise<VoiceSettingsInfo>;
+  getVoiceprint: () => Promise<VoiceprintProfileInfo | null>;
+  saveVoiceprint: (profile: VoiceprintProfileInfo) => Promise<VoiceprintProfileInfo>;
+  clearVoiceprint: () => Promise<void>;
   getTinyAsrStatus: () => Promise<TinyAsrStatusInfo>;
   readTinyAsrAsset: (relPath: string) => Promise<ArrayBuffer>;
   submitVoiceTranscript: (text: string, meta?: { engine?: string; lang?: string; wake?: boolean }) => Promise<{ ok: boolean; message?: string }>;

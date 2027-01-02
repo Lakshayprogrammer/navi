@@ -150,6 +150,15 @@ export interface VoiceSettingsInfo {
   lang: TinyAsrLang;
 }
 
+export interface VoiceprintProfileInfo {
+  enabled: boolean;
+  ownerName: string;
+  threshold: number;
+  embedding: number[];
+  samples: number;
+  enrolledAt: number;
+}
+
 export interface TinyAsrStatusInfo {
   available: boolean;
   dir: string;

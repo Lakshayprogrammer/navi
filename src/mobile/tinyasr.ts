@@ -1,6 +1,8 @@
 // On-device TinyASR WebAssembly streaming engine (Apache 2.0, TelegramMessenger/TinyASR).
 // Runs 100% locally in a Web Worker — zero audio ever leaves the device.
 
+import { verifyVoiceprint, type VoiceprintProfile, type VoiceVerifyOutcome } from './voiceprint.js';
+
 export type TinyAsrLang = 'hi' | 'en-US' | 'hi-Deva' | 'mr' | 'ur' | 'auto';
 
 export interface TinyAsrWord {
@@ -23,6 +25,7 @@ export interface TinyAsrCallbacks {
   onStatus: (status: 'idle' | 'loading' | 'listening' | 'error', detail?: string) => void;
   onWakeState?: (awake: boolean, seconds?: number) => void;
   onHearing?: (partial: string) => void;
+  onVoiceVerify?: (outcome: VoiceVerifyOutcome, heardText: string) => void;
   onCommand: (text: string, meta: { lang: string; wakeOnly: boolean }) => void;
 }
 
@@ -31,6 +34,8 @@ export interface TinyAsrOptions {
   baseUrl?: string;
   /** Optional direct asset reader (used by Desktop Electron IPC so it works even if Phone Hub is off). */
   readAsset?: (relPath: string) => Promise<ArrayBuffer>;
+  /** Optional on-device voiceprint getter for "Only obey my voice" filtering. */
+  getVoiceprint?: () => VoiceprintProfile | null;
   /** Initial language (`hi` = Hinglish, `en-US` = English, `auto` = tinylid). */
   lang?: TinyAsrLang;
   /** Bypass wake word gate (e.g. Mobile Live Talk mode). */
@@ -298,6 +303,8 @@ export class TinyAsrClient {
   private wakeTimer: number | null = null;
   private recentChunks: Float32Array[] = [];
   private recentSamples = 0;
+  private uttChunks: Float32Array[] = [];
+  private uttSamples = 0;
   private lidBusy = false;
   private lastLidCheckAt = 0;
   private lastDispatchedText = '';
@@ -549,6 +556,7 @@ export class TinyAsrClient {
 
   private finalizeUtterance(): void {
     const raw = wordsToText([...this.committed, ...this.openWords, ...this.tailWords]);
+    const pcmSnapshot = this.drainUtterancePcm();
     this.clearUtteranceBuffers();
     if (!raw || raw.length < 2) return;
 
@@ -566,6 +574,16 @@ export class TinyAsrClient {
     if (norm === this.lastDispatchedText && now - this.lastDispatchedAt < 1400) return;
     this.lastDispatchedText = norm;
     this.lastDispatchedAt = now;
+
+    // On-device Voice Lock verification ("Only obey my voice")
+    const vp = this.opts.getVoiceprint?.() ?? null;
+    if (vp && vp.enabled && pcmSnapshot.length > 0) {
+      const outcome = verifyVoiceprint(pcmSnapshot, vp);
+      this.opts.callbacks.onVoiceVerify?.(outcome, raw);
+      if (outcome.checked && !outcome.matched) {
+        return; // Block unrecognized speaker silently
+      }
+    }
 
     if (this.bypassWake) {
       this.opts.callbacks.onCommand(raw, { lang: this.activeCode, wakeOnly: false });
@@ -599,6 +617,36 @@ export class TinyAsrClient {
         this.wakeTimer = null;
       }
       this.opts.callbacks.onWakeState?.(false);
+    }
+  }
+
+  private drainUtterancePcm(): Float32Array {
+    if (!this.uttSamples) return new Float32Array(0);
+    const merged = new Float32Array(this.uttSamples);
+    let offset = 0;
+    for (const c of this.uttChunks) {
+      merged.set(c, offset);
+      offset += c.length;
+    }
+    this.uttChunks = [];
+    this.uttSamples = 0;
+    return merged;
+  }
+
+  private pushUtterancePcm(chunk: Float32Array): void {
+    if (!this.opts.getVoiceprint?.()?.enabled) {
+      if (this.uttChunks.length) {
+        this.uttChunks = [];
+        this.uttSamples = 0;
+      }
+      return;
+    }
+    this.uttChunks.push(chunk.slice());
+    this.uttSamples += chunk.length;
+    // Keep rolling last 5 seconds of 16 kHz mono audio
+    while (this.uttSamples > 5 * 16000 && this.uttChunks.length > 1) {
+      const drop = this.uttChunks.shift()!;
+      this.uttSamples -= drop.length;
     }
   }
 
@@ -705,6 +753,8 @@ export class TinyAsrClient {
     this.clearUtteranceBuffers();
     this.recentChunks = [];
     this.recentSamples = 0;
+    this.uttChunks = [];
+    this.uttSamples = 0;
 
     let peak = 0;
     let heard = 0;
@@ -724,6 +774,7 @@ export class TinyAsrClient {
         );
         return;
       }
+      this.pushUtterancePcm(chunk);
       this.maybeRunAutoLid(chunk);
       this.worker?.postMessage({ type: 'audio', gen: this.gen, x: chunk }, [chunk.buffer]);
     };

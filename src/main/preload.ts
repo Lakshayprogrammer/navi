@@ -21,6 +21,7 @@ import type {
   SignalingOfferRequest,
   TinyAsrStatusInfo,
   TunnelStatusInfo,
+  VoiceprintProfileInfo,
   VoiceSettingsInfo,
 } from './types';
 
@@ -76,6 +77,10 @@ const naviApi = {
   getVoiceSettings: (): Promise<VoiceSettingsInfo> => ipcRenderer.invoke('voice:getSettings'),
   setVoiceSettings: (patch: Partial<VoiceSettingsInfo>): Promise<VoiceSettingsInfo> =>
     ipcRenderer.invoke('voice:setSettings', patch),
+  getVoiceprint: (): Promise<VoiceprintProfileInfo | null> => ipcRenderer.invoke('voiceprint:get'),
+  saveVoiceprint: (profile: VoiceprintProfileInfo): Promise<VoiceprintProfileInfo> =>
+    ipcRenderer.invoke('voiceprint:save', profile),
+  clearVoiceprint: (): Promise<void> => ipcRenderer.invoke('voiceprint:clear'),
   getTinyAsrStatus: (): Promise<TinyAsrStatusInfo> => ipcRenderer.invoke('tinyasr:status'),
   readTinyAsrAsset: (relPath: string): Promise<ArrayBuffer> => ipcRenderer.invoke('tinyasr:readAsset', relPath),
   submitVoiceTranscript: (text: string, meta?: { engine?: string; lang?: string; wake?: boolean }): Promise<{ ok: boolean; message?: string }> =>

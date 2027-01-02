@@ -1,5 +1,13 @@
 import { inferMoodFromText, NaviMascot } from './mascot.js';
 import { TinyAsrClient, type TinyAsrLang } from './tinyasr.js';
+import {
+  averageVoiceprints,
+  DEFAULT_VOICE_THRESHOLD,
+  extractVoiceprint,
+  MIN_ENROLL_VOICED_SEC,
+  recordVoiceSample,
+  type VoiceprintProfile,
+} from './voiceprint.js';
 
 interface LogEntry {
   id: number;
@@ -88,7 +96,29 @@ function saveSettings(): void {
   }
 }
 
+const VOICEPRINT_KEY = 'navi_mobile_voiceprint';
+
+function loadVoiceprint(): VoiceprintProfile | null {
+  try {
+    const raw = localStorage.getItem(VOICEPRINT_KEY);
+    if (!raw) return null;
+    const p = JSON.parse(raw) as VoiceprintProfile;
+    return Array.isArray(p?.embedding) && p.embedding.length >= 16 ? p : null;
+  } catch {
+    return null;
+  }
+}
+
+function saveVoiceprint(p: VoiceprintProfile | null): void {
+  voiceprintProfile = p;
+  try {
+    if (!p) localStorage.removeItem(VOICEPRINT_KEY);
+    else localStorage.setItem(VOICEPRINT_KEY, JSON.stringify(p));
+  } catch {}
+}
+
 const settings: MobileSettings = loadSettings();
+let voiceprintProfile: VoiceprintProfile | null = loadVoiceprint();
 
 const DEFAULT_PRESETS = [
   'hey navi',
@@ -219,6 +249,11 @@ const chkSpeakReplies = $<HTMLInputElement>('chkSpeakReplies');
 const selVoiceEngine = $<HTMLSelectElement>('selVoiceEngine');
 const selVoiceLang = $<HTMLSelectElement>('selVoiceLang');
 const tinyAsrStatusText = $('tinyAsrStatusText');
+const chkVoiceLock = $<HTMLInputElement>('chkVoiceLock');
+const selVoiceLockSens = $<HTMLSelectElement>('selVoiceLockSens');
+const voiceLockStatusText = $('voiceLockStatusText');
+const btnEnrollVoice = $<HTMLButtonElement>('btnEnrollVoice');
+const btnClearVoice = $<HTMLButtonElement>('btnClearVoice');
 const btnPermMic = $<HTMLButtonElement>('btnPermMic');
 const btnPermCam = $<HTMLButtonElement>('btnPermCam');
 const permMicState = $('permMicState');
@@ -1210,6 +1245,7 @@ function ensureMobileTinyAsr(): TinyAsrClient | null {
   if (!mobileTinyAsr) {
     mobileTinyAsr = new TinyAsrClient({
       baseUrl: targetUrl,
+      getVoiceprint: () => voiceprintProfile,
       lang: settings.voiceLang,
       bypassWake: settings.liveTalk,
       callbacks: {
@@ -1234,6 +1270,16 @@ function ensureMobileTinyAsr(): TinyAsrClient | null {
         },
         onHearing: (partial) => {
           connText.textContent = `Hearing: ${partial.slice(0, 38)}`;
+        },
+        onVoiceVerify: (outcome, heardText) => {
+          if (!outcome.checked) return;
+          const pct = Math.round(outcome.score * 100);
+          if (outcome.matched) {
+            voiceLockStatusText.textContent = `Verified (${pct}% match).`;
+          } else {
+            voiceLockStatusText.textContent = `Ignored unknown voice (${pct}%).`;
+            localLog('blocked', `Voice Lock ignored (${pct}%)`, `"${heardText}"`);
+          }
         },
         onCommand: (text, meta) => {
           if (meta.wakeOnly) {
@@ -1520,6 +1566,7 @@ function applySettingsUi(): void {
   selVoiceEngine.value = settings.voiceEngine;
   selVoiceLang.value = settings.voiceLang;
   selVoiceLang.hidden = settings.voiceEngine !== 'tinyasr';
+  updateVoiceLockUi();
   speakEnabled = settings.speak;
   updateSpeakButton();
   miniMascotDock.hidden = !settings.miniMascot;
@@ -1621,6 +1668,76 @@ selVoiceLang.addEventListener('change', () => {
   settings.voiceLang = selVoiceLang.value as TinyAsrLang;
   saveSettings();
   void mobileTinyAsr?.setLanguage(settings.voiceLang);
+});
+
+function updateVoiceLockUi(extra?: string): void {
+  if (!voiceprintProfile) {
+    chkVoiceLock.checked = false;
+    chkVoiceLock.disabled = true;
+    btnClearVoice.hidden = true;
+    btnEnrollVoice.textContent = 'Enroll (4s)';
+    voiceLockStatusText.textContent = extra ?? 'Local voice filter — ignores other voices (not bank-grade auth).';
+    return;
+  }
+  chkVoiceLock.disabled = false;
+  chkVoiceLock.checked = voiceprintProfile.enabled;
+  btnClearVoice.hidden = false;
+  btnEnrollVoice.textContent = 'Add sample (4s)';
+  selVoiceLockSens.value = voiceprintProfile.threshold.toFixed(2);
+  voiceLockStatusText.textContent =
+    extra ??
+    (voiceprintProfile.enabled
+      ? `Active (${voiceprintProfile.samples} sample · ${Math.round(voiceprintProfile.threshold * 100)}%).`
+      : 'Saved locally (toggle on to filter voices).');
+}
+
+chkVoiceLock.addEventListener('change', () => {
+  if (!voiceprintProfile) return;
+  saveVoiceprint({ ...voiceprintProfile, enabled: chkVoiceLock.checked });
+  updateVoiceLockUi();
+});
+selVoiceLockSens.addEventListener('change', () => {
+  if (!voiceprintProfile) return;
+  saveVoiceprint({ ...voiceprintProfile, threshold: Number(selVoiceLockSens.value) || DEFAULT_VOICE_THRESHOLD });
+  updateVoiceLockUi();
+});
+btnEnrollVoice.addEventListener('click', async () => {
+  const wasRunning = Boolean(mobileTinyAsr?.isRunning());
+  if (wasRunning) mobileTinyAsr?.stop();
+  btnEnrollVoice.disabled = true;
+  btnEnrollVoice.textContent = 'Recording…';
+  updateVoiceLockUi('Speak naturally for 4 seconds…');
+  try {
+    const pcm = await recordVoiceSample(4000);
+    const res = extractVoiceprint(pcm);
+    if (!res || res.voicedSec < MIN_ENROLL_VOICED_SEC) {
+      updateVoiceLockUi('Too quiet — speak closer to the mic and retry.');
+      return;
+    }
+    const threshold = Number(selVoiceLockSens.value) || voiceprintProfile?.threshold || DEFAULT_VOICE_THRESHOLD;
+    const embedding = voiceprintProfile
+      ? averageVoiceprints(voiceprintProfile.embedding, res.embedding, voiceprintProfile.samples)
+      : res.embedding;
+    saveVoiceprint({
+      enabled: true,
+      ownerName: 'My Voice',
+      threshold,
+      embedding,
+      samples: (voiceprintProfile?.samples ?? 0) + 1,
+      enrolledAt: Date.now(),
+    });
+    updateVoiceLockUi(`Saved sample #${voiceprintProfile!.samples} (${res.voicedSec.toFixed(1)}s speech).`);
+  } catch (err) {
+    updateVoiceLockUi(`Mic error: ${err instanceof Error ? err.message : String(err)}`);
+  } finally {
+    btnEnrollVoice.disabled = false;
+    btnEnrollVoice.textContent = voiceprintProfile ? 'Add sample (4s)' : 'Enroll (4s)';
+    if (wasRunning) startWakeWord();
+  }
+});
+btnClearVoice.addEventListener('click', () => {
+  saveVoiceprint(null);
+  updateVoiceLockUi();
 });
 
 btnPermMic.addEventListener('click', () => void requestMediaPermission('audio'));

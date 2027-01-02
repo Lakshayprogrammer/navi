@@ -117,6 +117,23 @@
               <strong>Guide Mode active:</strong> Navi sees, explains, and draws circles/highlights without clicking. Toggle <strong>Allow Control</strong> for hands-free actions. Emergency stop: <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>X</kbd>
             </div>
 
+            <!-- Personal Voice Lock (100% on-device acoustic voiceprint) -->
+            <div class="safety-bar" id="voiceLockBar">
+              <div class="row-inline">
+                <strong>Voice Lock</strong>
+                <span class="chip-pill" id="voiceLockBadge">Off</span>
+                <label class="tpill"><input type="checkbox" id="chkVoiceLock" /><span>Only my voice</span></label>
+                <select id="voiceLockSens" class="compact-select" title="Voice match sensitivity">
+                  <option value="0.70">Relaxed (70%)</option>
+                  <option value="0.78" selected>Balanced (78%)</option>
+                  <option value="0.86">Strict (86%)</option>
+                </select>
+                <button class="btn ghost xs" id="btnEnrollVoice" type="button">Enroll (4s)</button>
+                <button class="btn ghost xs" id="btnClearVoice" type="button" hidden>Clear</button>
+              </div>
+              <span class="muted" id="voiceLockHint">Optional local voice filter — ignores TV and background voices (not cryptographic auth).</span>
+            </div>
+
             <!-- Quick Skydive Prompt Chips -->
             <div class="quick-chips">
               <button class="qchip" data-cmd="What is on my screen?">What's on my screen?</button>

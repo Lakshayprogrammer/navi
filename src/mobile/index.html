@@ -200,6 +200,24 @@
               <option value="auto">Auto-detect</option>
             </select>
           </div>
+          <label class="setting-row">
+            <div>
+              <strong>Voice Lock (my voice)</strong>
+              <span class="s-sub" id="voiceLockStatusText">Personal local voice filter (not enrolled).</span>
+            </div>
+            <input type="checkbox" id="chkVoiceLock" class="switch" disabled />
+          </label>
+          <div class="setting-row">
+            <div class="perm-row">
+              <button class="btn ghost small" id="btnEnrollVoice" type="button">Enroll (4s)</button>
+              <button class="btn ghost small" id="btnClearVoice" type="button" hidden>Clear</button>
+            </div>
+            <select id="selVoiceLockSens" class="setting-select" aria-label="Voice Lock sensitivity">
+              <option value="0.70">Relaxed</option>
+              <option value="0.78" selected>Balanced</option>
+              <option value="0.86">Strict</option>
+            </select>
+          </div>
         </div>
         <div class="perm-row">
           <button class="btn ghost small" id="btnPermMic">Mic (<span id="permMicState">?</span>)</button>

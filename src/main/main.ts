@@ -41,6 +41,7 @@ import type {
   TinyAsrStatusInfo,
   TunnelStatusInfo,
   VoiceEngineMode,
+  VoiceprintProfileInfo,
   VoiceSettingsInfo,
 } from './types';
 
@@ -842,6 +843,47 @@ function registerIpc(): void {
   });
   ipcMain.handle('voice:setSpeak', (_event, enabled: boolean) => {
     return setSpeakSynced(Boolean(enabled));
+  });
+
+  // Encrypted local Voiceprint ("Only obey my voice") — stored with Windows DPAPI
+  const getVoiceprintPath = () => path.join(app.getPath('userData'), 'navi-voiceprint.bin');
+  ipcMain.handle('voiceprint:get', (): VoiceprintProfileInfo | null => {
+    const file = getVoiceprintPath();
+    try {
+      if (!fs.existsSync(file) || !safeStorage.isEncryptionAvailable()) return null;
+      const parsed = JSON.parse(safeStorage.decryptString(fs.readFileSync(file))) as VoiceprintProfileInfo;
+      if (!Array.isArray(parsed?.embedding) || parsed.embedding.length < 16) return null;
+      return parsed;
+    } catch {
+      return null;
+    }
+  });
+  ipcMain.handle('voiceprint:save', (_event, profile: VoiceprintProfileInfo): VoiceprintProfileInfo => {
+    if (!Array.isArray(profile?.embedding) || profile.embedding.length < 16) {
+      throw new Error('Invalid voiceprint embedding');
+    }
+    const clean: VoiceprintProfileInfo = {
+      enabled: Boolean(profile.enabled),
+      ownerName: String(profile.ownerName ?? 'Me').trim().slice(0, 40) || 'Me',
+      threshold: Math.max(0.55, Math.min(0.95, Number(profile.threshold) || 0.78)),
+      embedding: profile.embedding.map((n) => (Number.isFinite(Number(n)) ? Number(n) : 0)),
+      samples: Math.max(1, Math.round(Number(profile.samples) || 1)),
+      enrolledAt: Number(profile.enrolledAt) || Date.now(),
+    };
+    if (safeStorage.isEncryptionAvailable()) {
+      fs.writeFileSync(getVoiceprintPath(), safeStorage.encryptString(JSON.stringify(clean)));
+    }
+    emitLog('info', 'Voiceprint saved (encrypted locally)', `${clean.ownerName} · ${clean.enabled ? 'LOCK ON' : 'LOCK OFF'} · threshold ${Math.round(clean.threshold * 100)}%`);
+    return clean;
+  });
+  ipcMain.handle('voiceprint:clear', () => {
+    const file = getVoiceprintPath();
+    try {
+      if (fs.existsSync(file)) fs.unlinkSync(file);
+    } catch {
+      // ignore unlink errors
+    }
+    emitLog('info', 'Voiceprint cleared');
   });
 
   // Start local session (no sign-in needed!)

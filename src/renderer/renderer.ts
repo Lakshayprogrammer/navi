@@ -1,6 +1,14 @@
 import { injectSkydiveSei } from './sei.js';
 import { inferMoodFromText, NaviMascot, type MascotMood } from './mascot.js';
 import { TinyAsrClient, type TinyAsrLang } from './tinyasr.js';
+import {
+  averageVoiceprints,
+  DEFAULT_VOICE_THRESHOLD,
+  extractVoiceprint,
+  MIN_ENROLL_VOICED_SEC,
+  recordVoiceSample,
+  type VoiceprintProfile,
+} from './voiceprint.js';
 import type {
   BrainConfigInfo,
   BrainProvider,
@@ -68,6 +76,12 @@ const stageModeBadge = $('stageModeBadge');
 const modeSelect = $<HTMLSelectElement>('modeSelect');
 const voiceEngineSelect = $<HTMLSelectElement>('voiceEngineSelect');
 const voiceLangSelect = $<HTMLSelectElement>('voiceLangSelect');
+const chkVoiceLock = $<HTMLInputElement>('chkVoiceLock');
+const voiceLockBadge = $('voiceLockBadge');
+const voiceLockSens = $<HTMLSelectElement>('voiceLockSens');
+const voiceLockHint = $('voiceLockHint');
+const btnEnrollVoice = $<HTMLButtonElement>('btnEnrollVoice');
+const btnClearVoice = $<HTMLButtonElement>('btnClearVoice');
 const sourceSelect = $<HTMLSelectElement>('sourceSelect');
 const btnRefreshSources = $<HTMLButtonElement>('btnRefreshSources');
 const btnClearDrawings = $<HTMLButtonElement>('btnClearDrawings');
@@ -143,9 +157,35 @@ let muted = false;
 let voiceEngineMode: VoiceEngineMode = 'tinyasr';
 let voiceLang: TinyAsrLang = 'hi';
 let tinyAsrAvailable = false;
+let voiceprintProfile: VoiceprintProfile | null = null;
+
+function updateVoiceLockUi(extra?: string): void {
+  if (!voiceprintProfile) {
+    chkVoiceLock.checked = false;
+    chkVoiceLock.disabled = true;
+    btnClearVoice.hidden = true;
+    voiceLockBadge.textContent = 'Not enrolled';
+    voiceLockBadge.className = 'chip-pill';
+    voiceLockHint.textContent = extra ?? 'Optional local voice filter — ignores TV and background voices (not cryptographic auth).';
+    return;
+  }
+  chkVoiceLock.disabled = false;
+  chkVoiceLock.checked = voiceprintProfile.enabled;
+  btnClearVoice.hidden = false;
+  voiceLockSens.value = String(voiceprintProfile.threshold.toFixed(2));
+  voiceLockBadge.textContent = voiceprintProfile.enabled
+    ? `Locked (${voiceprintProfile.samples}x · ${Math.round(voiceprintProfile.threshold * 100)}%)`
+    : 'Enrolled (off)';
+  voiceLockBadge.className = voiceprintProfile.enabled ? 'chip-pill ok' : 'chip-pill';
+  if (extra) voiceLockHint.textContent = extra;
+  else voiceLockHint.textContent = voiceprintProfile.enabled
+    ? 'Active on TinyASR — unrecognized voices are ignored locally.'
+    : 'Voiceprint saved locally (DPAPI encrypted). Turn on "Only my voice" to activate.';
+}
 
 const tinyAsr = new TinyAsrClient({
   readAsset: (relPath) => api.readTinyAsrAsset(relPath),
+  getVoiceprint: () => voiceprintProfile,
   lang: 'hi',
   callbacks: {
     onStatus: (status, detail) => {
@@ -168,6 +208,19 @@ const tinyAsr = new TinyAsrClient({
     onHearing: (partial) => {
       api.notifyVoiceHearing(partial);
       setMascotMood('listening', `Hearing: ${partial}`);
+    },
+    onVoiceVerify: (outcome, heardText) => {
+      if (!outcome.checked) return;
+      const pct = Math.round(outcome.score * 100);
+      if (outcome.matched) {
+        voiceLockBadge.textContent = `Verified ${pct}%`;
+        voiceLockBadge.className = 'chip-pill ok';
+      } else {
+        voiceLockBadge.textContent = `Blocked ${pct}%`;
+        voiceLockBadge.className = 'chip-pill';
+        setMascotMood('idle', `Ignored unknown voice (${pct}% match)`, 2400);
+        api.log('blocked', `[Voice Lock] Ignored unknown speaker (${pct}% < ${Math.round(outcome.threshold * 100)}%)`, `"${heardText}"`);
+      }
     },
     onCommand: (text, meta) => {
       void api.submitVoiceTranscript(text, { engine: 'tinyasr', lang: meta.lang, wake: meta.wakeOnly });
@@ -903,6 +956,60 @@ voiceLangSelect.addEventListener('change', async () => {
   voiceLang = saved.lang;
   await tinyAsr.setLanguage(saved.lang);
 });
+
+chkVoiceLock.addEventListener('change', async () => {
+  if (!voiceprintProfile) return;
+  voiceprintProfile = await api.saveVoiceprint({ ...voiceprintProfile, enabled: chkVoiceLock.checked });
+  updateVoiceLockUi();
+});
+voiceLockSens.addEventListener('change', async () => {
+  const threshold = Number(voiceLockSens.value) || DEFAULT_VOICE_THRESHOLD;
+  if (!voiceprintProfile) return;
+  voiceprintProfile = await api.saveVoiceprint({ ...voiceprintProfile, threshold });
+  updateVoiceLockUi();
+});
+btnEnrollVoice.addEventListener('click', async () => {
+  const wasRunning = tinyAsr.isRunning();
+  if (wasRunning) tinyAsr.stop();
+  btnEnrollVoice.disabled = true;
+  btnEnrollVoice.textContent = 'Recording 4s…';
+  updateVoiceLockUi('Speak naturally for 4 seconds (e.g. "Hello Navi, open YouTube and check my tasks")…');
+  try {
+    const pcm = await recordVoiceSample(4000);
+    const res = extractVoiceprint(pcm);
+    if (!res || res.voicedSec < MIN_ENROLL_VOICED_SEC) {
+      updateVoiceLockUi('Too quiet or too short — speak clearly closer to the mic and try again.');
+      return;
+    }
+    const threshold = Number(voiceLockSens.value) || voiceprintProfile?.threshold || DEFAULT_VOICE_THRESHOLD;
+    const embedding = voiceprintProfile
+      ? averageVoiceprints(voiceprintProfile.embedding, res.embedding, voiceprintProfile.samples)
+      : res.embedding;
+    const samples = (voiceprintProfile?.samples ?? 0) + 1;
+    voiceprintProfile = await api.saveVoiceprint({
+      enabled: true,
+      ownerName: voiceprintProfile?.ownerName || 'My Voice',
+      threshold,
+      embedding,
+      samples,
+      enrolledAt: Date.now(),
+    });
+    updateVoiceLockUi(`Saved sample #${samples} (${res.voicedSec.toFixed(1)}s speech, ${res.quality} quality).`);
+    setMascotMood('happy', 'Voiceprint enrolled!', 1800);
+  } catch (err) {
+    updateVoiceLockUi(`Could not record mic: ${err instanceof Error ? err.message : String(err)}`);
+  } finally {
+    btnEnrollVoice.disabled = false;
+    btnEnrollVoice.textContent = voiceprintProfile ? 'Add sample (4s)' : 'Enroll (4s)';
+    if (wasRunning) void syncTinyAsrMic();
+  }
+});
+btnClearVoice.addEventListener('click', async () => {
+  await api.clearVoiceprint();
+  voiceprintProfile = null;
+  btnEnrollVoice.textContent = 'Enroll (4s)';
+  updateVoiceLockUi();
+});
 sourceSelect.addEventListener('change', updatePreview);
 
 chkSpeak.addEventListener('change', () => void api.setSpeakEnabled(chkSpeak.checked));
@@ -1120,7 +1227,14 @@ api.onOverlayToggleMute(() => {
 void (async () => {
   currentMode = await api.getMode();
   modeSelect.value = currentMode;
-  const [tinySt, vSettings] = await Promise.all([api.getTinyAsrStatus(), api.getVoiceSettings()]);
+  const [tinySt, vSettings, vp] = await Promise.all([
+    api.getTinyAsrStatus(),
+    api.getVoiceSettings(),
+    api.getVoiceprint(),
+  ]);
+  voiceprintProfile = vp;
+  if (voiceprintProfile) btnEnrollVoice.textContent = 'Add sample (4s)';
+  updateVoiceLockUi();
   tinyAsrAvailable = tinySt.available;
   voiceEngineMode = vSettings.engine;
   voiceLang = vSettings.lang;
