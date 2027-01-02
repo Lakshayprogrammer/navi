@@ -120,13 +120,45 @@ const orb = $('orb');
 const btnThemeToggle = $<HTMLButtonElement>('btnThemeToggle');
 const mobileMascot = new NaviMascot(orb, { trackPointer: true });
 
+const SUN_ICON =
+  '<svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></svg>';
+const MOON_ICON =
+  '<svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>';
+const WAKE_ICON =
+  '<svg class="ico ico-sm" viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12h3m14 0h3M6.5 7.5a7.5 7.5 0 0 1 11 0M9 12a3 3 0 1 1 6 0"/></svg>';
+
 function applyTheme(theme: 'dark' | 'light'): void {
   document.documentElement.dataset.theme = theme;
-  btnThemeToggle.textContent = theme === 'dark' ? '☀' : '☾';
+  btnThemeToggle.innerHTML = theme === 'dark' ? SUN_ICON : MOON_ICON;
+  btnThemeToggle.setAttribute(
+    'aria-label',
+    theme === 'dark' ? 'Switch to light theme' : 'Switch to dark theme',
+  );
   try {
     window.localStorage.setItem('navi-theme', theme);
   } catch {}
 }
+
+// Keyboard-aware layout: hide floating mini mascot & keep focused field visible while typing
+document.addEventListener('focusin', (e) => {
+  const el = e.target as HTMLElement | null;
+  if (el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA')) {
+    document.body.classList.add('kb-open');
+    window.setTimeout(() => {
+      try {
+        el.scrollIntoView({ block: 'center', behavior: 'smooth' });
+      } catch {}
+    }, 180);
+  }
+});
+document.addEventListener('focusout', () => {
+  window.setTimeout(() => {
+    const active = document.activeElement as HTMLElement | null;
+    if (!active || (active.tagName !== 'INPUT' && active.tagName !== 'TEXTAREA')) {
+      document.body.classList.remove('kb-open');
+    }
+  }, 120);
+});
 
 const initialTheme: 'dark' | 'light' = (() => {
   try {
@@ -304,7 +336,7 @@ function renderPresets(): void {
 function renderLogs(logs: LogEntry[]): void {
   logList.innerHTML = '';
   if (!logs.length) {
-    logList.innerHTML = '<div class="muted center">Navi is ready!</div>';
+    logList.innerHTML = '<div class="empty-state">Ready. Say "Hello Navi" or tap a quick command.</div>';
     return;
   }
   for (const entry of logs.slice(-80)) {
@@ -313,7 +345,7 @@ function renderLogs(logs: LogEntry[]): void {
 }
 
 function appendLogRow(entry: LogEntry): void {
-  const placeholder = logList.querySelector('.center');
+  const placeholder = logList.querySelector('.center, .empty-state');
   if (placeholder) placeholder.remove();
   const inferredMood = inferMoodFromText(`${entry.title} ${entry.detail ?? ''}`, entry.level);
   setAllMoods(
@@ -726,6 +758,9 @@ async function pairWithPin(): Promise<void> {
     pairError.hidden = false;
     return;
   }
+  btnPair.disabled = true;
+  btnPair.setAttribute('aria-busy', 'true');
+  btnPair.textContent = 'Pairing…';
   try {
     const res = await fetch(`${base}/api/pair`, {
       method: 'POST',
@@ -747,6 +782,10 @@ async function pairWithPin(): Promise<void> {
   } catch {
     pairError.textContent = `Could not reach ${base}. Check same Wi-Fi or URL.`;
     pairError.hidden = false;
+  } finally {
+    btnPair.disabled = false;
+    btnPair.removeAttribute('aria-busy');
+    btnPair.textContent = 'Pair';
   }
 }
 
@@ -789,7 +828,8 @@ function setupVoiceButton(): void {
     rec.interimResults = false;
     listening = true;
     btnVoice.classList.add('listening');
-    btnVoice.textContent = '…';
+    btnVoice.setAttribute('aria-label', 'Listening — tap to stop');
+    btnVoice.title = 'Listening…';
     rec.onresult = (e) => {
       const transcript = e.results?.[0]?.[0]?.transcript?.trim();
       if (transcript) {
@@ -800,7 +840,8 @@ function setupVoiceButton(): void {
     rec.onend = () => {
       listening = false;
       btnVoice.classList.remove('listening');
-      btnVoice.textContent = 'Mic';
+      btnVoice.setAttribute('aria-label', 'Voice command');
+      btnVoice.title = 'Speak command';
     };
     rec.start();
   });
@@ -1171,14 +1212,14 @@ function playWakeChime(): void {
 function updateWakeUi(): void {
   const activeMode = settings.liveTalk || settings.wakeWord;
   wakeBadge.hidden = !activeMode;
-  wakeBadge.textContent = settings.liveTalk ? 'LIVE TALK' : 'HELLO NAVI';
+  wakeBadge.textContent = settings.liveTalk ? 'LIVE TALK' : 'WAKE';
   miniWakeDot.hidden = !activeMode;
   miniBtnWake.classList.toggle('on', activeMode);
-  miniBtnWake.textContent = settings.liveTalk ? '🎙 Live Talk' : settings.wakeWord ? '👂 Wake: ON' : '👂 Hello Navi';
+  miniBtnWake.innerHTML = `${WAKE_ICON}${settings.liveTalk ? 'Live Talk' : settings.wakeWord ? 'Wake ON' : 'Wake'}`;
   miniStatusLabel.textContent = settings.liveTalk
-    ? 'Live Talk (no wake word needed)'
+    ? 'Live Talk active'
     : settings.wakeWord
-      ? 'Listening: Hello Navi'
+      ? 'Wake: Hello Navi'
       : 'Navi Mini';
   wakeStatusText.textContent = !SpeechRecImpl
     ? 'Voice recognition unavailable in this browser.'
@@ -1568,7 +1609,7 @@ miniBtnSettings.addEventListener('click', () => {
   void refreshPermissionBadges();
 });
 btnClearLog.addEventListener('click', () => {
-  logList.innerHTML = '<div class="muted center">Log cleared.</div>';
+  logList.innerHTML = '<div class="empty-state">Log cleared.</div>';
 });
 
 btnStart.addEventListener('click', () => void sendCommand({ action: 'start' }));
