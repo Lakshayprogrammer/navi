@@ -455,6 +455,20 @@ input:focus-visible {
 .s-sub { display: block; font-size: 12px; color: var(--text-secondary); margin-top: 2px; line-height: 1.35; }
 .s-note { font-size: 12px; line-height: 1.45; }
 .perm-row { display: flex; gap: var(--sp-2); flex-wrap: wrap; }
+.setting-select {
+  min-height: 38px;
+  padding-inline: var(--sp-3);
+  border-radius: var(--r-pill);
+  border: 1px solid var(--border);
+  background: var(--surface-subtle);
+  color: var(--text-primary);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  outline: none;
+  flex: 0 0 auto;
+}
+.setting-select:focus-visible { border-color: var(--focus-ring); box-shadow: 0 0 0 3px rgba(103, 232, 249, 0.22); }
 
 /* Accessible toggle switch */
 .switch {

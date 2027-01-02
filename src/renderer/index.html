@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
   <meta charset="UTF-8" />
-  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data:; style-src 'self'; script-src 'self';" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data:; style-src 'self'; script-src 'self' 'wasm-unsafe-eval' blob:; worker-src 'self' blob:; connect-src 'self' http://127.0.0.1:* ws://127.0.0.1:* blob:;" />
   <title>Navi — AI Desktop &amp; Phone Assistant</title>
   <link rel="stylesheet" href="styles.css" />
 </head>
@@ -89,6 +89,18 @@
                   <select id="modeSelect" class="compact-select">
                     <option value="local" selected>Navi Free Engine (No Sign-In)</option>
                     <option value="skydive">OpenAI Skydive (Sign-In Optional)</option>
+                  </select>
+                  <select id="voiceEngineSelect" class="compact-select" title="On-device speech-to-text engine">
+                    <option value="tinyasr">Voice: TinyASR (On-Device)</option>
+                    <option value="windows">Voice: Windows Speech</option>
+                  </select>
+                  <select id="voiceLangSelect" class="compact-select" title="TinyASR recognition language">
+                    <option value="hi">Hinglish (hi)</option>
+                    <option value="en-US">English (en-US)</option>
+                    <option value="hi-Deva">Hindi (hi-Deva)</option>
+                    <option value="mr">Marathi (mr)</option>
+                    <option value="ur">Urdu (ur)</option>
+                    <option value="auto">Auto-detect</option>
                   </select>
                 </div>
                 <div class="toggle-pills">

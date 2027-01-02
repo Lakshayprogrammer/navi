@@ -47,7 +47,14 @@ const MIME_TYPES: Record<string, string> = {
   '.json': 'application/json; charset=utf-8',
   '.svg': 'image/svg+xml',
   '.png': 'image/png',
+  '.wasm': 'application/wasm',
+  '.tzf': 'application/octet-stream',
+  '.onnx': 'application/octet-stream',
+  '.bin': 'application/octet-stream',
 };
+
+const TINYASR_ALLOWED_WASM = new Set(['tinyasr.wasm', 'tinyasr-relaxed.wasm']);
+const TINYASR_ALLOWED_MODELS = new Set(['silero_vad.onnx', 'tinylid.bin', 'en.tzf', 'hi-mr-ur.tzf']);
 
 const VALID_ACTIONS = new Set<RemoteAction>([
   'start',
@@ -169,6 +176,7 @@ export class NaviHub {
     private readonly mobileDir: string,
     private readonly callbacks: NaviHubCallbacks,
     preferredPort = 3780,
+    private readonly tinyasrDir?: string,
   ) {
     this.port = preferredPort;
   }
@@ -445,16 +453,67 @@ export class NaviHub {
     const urlObj = new URL(req.url ?? '/', `http://127.0.0.1:${this.port}`);
     const pathname = urlObj.pathname;
 
-    // Allow cross-origin API requests from hosted HTTPS PWA (still strictly Bearer-token / PIN gated)
-    if (pathname.startsWith('/api/')) {
+    // Allow cross-origin API & TinyASR on-device asset requests from hosted HTTPS PWA
+    if (pathname.startsWith('/api/') || pathname.startsWith('/tinyasr/')) {
       res.setHeader('Access-Control-Allow-Origin', '*');
-      res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
+      res.setHeader('Access-Control-Allow-Methods', 'GET, POST, HEAD, OPTIONS');
       res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization');
       if (req.method === 'OPTIONS') {
         res.writeHead(204);
         res.end();
         return;
       }
+    }
+
+    // Serve local TinyASR WASM & models (100% on-device, strict allowlist, zero external servers)
+    if ((req.method === 'GET' || req.method === 'HEAD') && pathname.startsWith('/tinyasr/')) {
+      if (!this.tinyasrDir) {
+        sendJson(res, 404, { error: 'TinyASR assets not configured on desktop.' });
+        return;
+      }
+      if (pathname === '/tinyasr/status') {
+        const wasmFiles = Array.from(TINYASR_ALLOWED_WASM).filter((f) =>
+          fs.existsSync(path.join(this.tinyasrDir!, 'wasm', f)),
+        );
+        const models = Array.from(TINYASR_ALLOWED_MODELS).filter((f) =>
+          fs.existsSync(path.join(this.tinyasrDir!, 'models', f)),
+        );
+        sendJson(res, 200, {
+          available: wasmFiles.length > 0 && models.includes('silero_vad.onnx') && (models.includes('hi-mr-ur.tzf') || models.includes('en.tzf')),
+          wasmFiles,
+          models,
+          hasVad: models.includes('silero_vad.onnx'),
+          hasLid: models.includes('tinylid.bin'),
+        });
+        return;
+      }
+      const match = /^\/tinyasr\/(wasm|models)\/([A-Za-z0-9._-]+)$/.exec(pathname);
+      if (!match) {
+        sendJson(res, 403, { error: 'Forbidden' });
+        return;
+      }
+      const [, folder, name] = match;
+      const allowed = folder === 'wasm' ? TINYASR_ALLOWED_WASM.has(name) : TINYASR_ALLOWED_MODELS.has(name);
+      if (!allowed) {
+        sendJson(res, 404, { error: 'Asset not allowed' });
+        return;
+      }
+      const target = path.join(this.tinyasrDir, folder, name);
+      if (!fs.existsSync(target) || fs.statSync(target).isDirectory()) {
+        sendJson(res, 404, { error: 'TinyASR asset not installed' });
+        return;
+      }
+      const stat = fs.statSync(target);
+      const ext = path.extname(name).toLowerCase();
+      res.writeHead(200, {
+        'Content-Type': MIME_TYPES[ext] ?? 'application/octet-stream',
+        'Content-Length': String(stat.size),
+        'Cache-Control': 'public, max-age=604800',
+        'X-Content-Type-Options': 'nosniff',
+      });
+      if (req.method === 'HEAD') res.end();
+      else fs.createReadStream(target).pipe(res);
+      return;
     }
 
     // Pair with 6-digit PIN

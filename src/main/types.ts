@@ -142,6 +142,23 @@ export interface RemoteCommandPayload {
 
 export type BrainProvider = 'nvidia' | 'omniroute' | 'ollama' | 'gemini' | 'groq' | 'openrouter' | 'openai' | 'custom';
 
+export type VoiceEngineMode = 'tinyasr' | 'windows';
+export type TinyAsrLang = 'hi' | 'en-US' | 'hi-Deva' | 'mr' | 'ur' | 'auto';
+
+export interface VoiceSettingsInfo {
+  engine: VoiceEngineMode;
+  lang: TinyAsrLang;
+}
+
+export interface TinyAsrStatusInfo {
+  available: boolean;
+  dir: string;
+  wasmFiles: string[];
+  models: string[];
+  hasVad: boolean;
+  hasLid: boolean;
+}
+
 export interface BrainConfigInfo {
   enabled: boolean;
   provider: BrainProvider;

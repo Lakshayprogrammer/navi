@@ -1,5 +1,6 @@
 import { injectSkydiveSei } from './sei.js';
 import { inferMoodFromText, NaviMascot, type MascotMood } from './mascot.js';
+import { TinyAsrClient, type TinyAsrLang } from './tinyasr.js';
 import type {
   BrainConfigInfo,
   BrainProvider,
@@ -12,6 +13,7 @@ import type {
   PhoneHubStatus,
   SessionState,
   TunnelStatusInfo,
+  VoiceEngineMode,
 } from './env.js';
 
 const BRAIN_PRESETS: Record<BrainProvider, { baseUrl: string; model: string; vision: boolean }> = {
@@ -64,6 +66,8 @@ const btnEmergencyKill = $<HTMLButtonElement>('btnEmergencyKill');
 const statePill = $('statePill');
 const stageModeBadge = $('stageModeBadge');
 const modeSelect = $<HTMLSelectElement>('modeSelect');
+const voiceEngineSelect = $<HTMLSelectElement>('voiceEngineSelect');
+const voiceLangSelect = $<HTMLSelectElement>('voiceLangSelect');
 const sourceSelect = $<HTMLSelectElement>('sourceSelect');
 const btnRefreshSources = $<HTMLButtonElement>('btnRefreshSources');
 const btnClearDrawings = $<HTMLButtonElement>('btnClearDrawings');
@@ -136,6 +140,58 @@ let screenStream: MediaStream | null = null;
 let micStream: MediaStream | null = null;
 let micTrack: MediaStreamTrack | null = null;
 let muted = false;
+let voiceEngineMode: VoiceEngineMode = 'tinyasr';
+let voiceLang: TinyAsrLang = 'hi';
+let tinyAsrAvailable = false;
+
+const tinyAsr = new TinyAsrClient({
+  readAsset: (relPath) => api.readTinyAsrAsset(relPath),
+  lang: 'hi',
+  callbacks: {
+    onStatus: (status, detail) => {
+      if (currentMode === 'local' && sessionState === 'active' && voiceEngineMode === 'tinyasr') {
+        if (status === 'loading') setMascotMood('thinking', detail || 'Loading TinyASR…');
+        else if (status === 'listening') setMascotMood('listening', detail || `TinyASR ready (${voiceLang})`);
+        else if (status === 'error') {
+          setMascotMood('error', detail || 'TinyASR error', 3000);
+          api.log('warn', 'TinyASR error', detail);
+        } else {
+          setMascotMood(muted ? 'muted' : 'idle', muted ? 'Mic muted' : (detail || 'Say "Hello Navi"'));
+        }
+      }
+    },
+    onWakeState: (awake, seconds) => {
+      api.notifyVoiceWake(awake, seconds);
+      if (awake) setMascotMood('listening', `Awake (${seconds ?? 5}s) — speak command`);
+      else setMascotMood(muted ? 'muted' : 'idle', 'Say "Hello Navi", "Hay Navi", or "Navi"');
+    },
+    onHearing: (partial) => {
+      api.notifyVoiceHearing(partial);
+      setMascotMood('listening', `Hearing: ${partial}`);
+    },
+    onCommand: (text, meta) => {
+      void api.submitVoiceTranscript(text, { engine: 'tinyasr', lang: meta.lang, wake: meta.wakeOnly });
+    },
+  },
+});
+
+async function syncTinyAsrMic(): Promise<void> {
+  const shouldRun = currentMode === 'local' && sessionState === 'active' && !muted && voiceEngineMode === 'tinyasr' && tinyAsrAvailable;
+  if (shouldRun) {
+    try {
+      await tinyAsr.start();
+    } catch (err) {
+      api.log('warn', 'TinyASR could not start — falling back to Windows Speech', err instanceof Error ? err.message : String(err));
+      voiceEngineMode = 'windows';
+      voiceEngineSelect.value = 'windows';
+      voiceLangSelect.hidden = true;
+      await api.setVoiceSettings({ engine: 'windows' });
+      await api.startVoice();
+    }
+  } else {
+    tinyAsr.stop();
+  }
+}
 
 // Live morphing pearlescent mascots (rail + hero)
 const railMascot = new NaviMascot(headerOrb, { trackPointer: true });
@@ -671,6 +727,7 @@ async function stopSession(reason?: string): Promise<void> {
   dc = null;
   try { pc?.close(); } catch {}
   pc = null;
+  tinyAsr.stop();
   screenStream?.getTracks().forEach((t) => t.stop());
   screenStream = null;
   micStream?.getTracks().forEach((t) => t.stop());
@@ -695,6 +752,7 @@ async function startSession(): Promise<void> {
     await api.startLocal({ sourceId, task, muted });
     setState('active');
     updateMuteUi();
+    await syncTinyAsrMic();
     return;
   }
 
@@ -831,6 +889,20 @@ modeSelect.addEventListener('change', async () => {
   currentMode = await api.setMode(modeSelect.value === 'skydive' ? 'skydive' : 'local');
   await refreshAuth();
 });
+voiceEngineSelect.addEventListener('change', async () => {
+  const next = voiceEngineSelect.value === 'windows' ? 'windows' : 'tinyasr';
+  const saved = await api.setVoiceSettings({ engine: next });
+  voiceEngineMode = saved.engine;
+  voiceEngineSelect.value = saved.engine;
+  voiceLangSelect.hidden = saved.engine !== 'tinyasr';
+  await syncTinyAsrMic();
+});
+voiceLangSelect.addEventListener('change', async () => {
+  const next = voiceLangSelect.value as TinyAsrLang;
+  const saved = await api.setVoiceSettings({ lang: next });
+  voiceLang = saved.lang;
+  await tinyAsr.setLanguage(saved.lang);
+});
 sourceSelect.addEventListener('change', updatePreview);
 
 chkSpeak.addEventListener('change', () => void api.setSpeakEnabled(chkSpeak.checked));
@@ -852,8 +924,15 @@ btnStop.addEventListener('click', () => void stopSession('Stopped by user'));
 btnMute.addEventListener('click', async () => {
   muted = !muted;
   if (currentMode === 'local' && sessionState === 'active') {
-    if (muted) await api.stopVoice();
-    else await api.startVoice();
+    if (muted) {
+      tinyAsr.stop();
+      await api.stopVoice();
+    } else if (voiceEngineMode === 'tinyasr' && tinyAsrAvailable) {
+      await api.startVoice();
+      await syncTinyAsrMic();
+    } else {
+      await api.startVoice();
+    }
   }
   updateMuteUi();
 });
@@ -999,13 +1078,18 @@ api.onRemoteStart((task) => {
 });
 api.onSetMuted((nextMuted) => {
   muted = nextMuted;
+  void syncTinyAsrMic();
   updateMuteUi();
 });
 api.onSpeakChanged((enabled) => {
   chkSpeak.checked = enabled;
   if (!enabled) {
+    tinyAsr.setPaused(false);
     setMascotMood('idle', 'Silent Mode — assistant audio muted', 2200);
   }
+});
+api.onSpeakActive((speaking) => {
+  tinyAsr.setPaused(speaking);
 });
 api.onVoiceStatus(({ status, detail }) => {
   if (currentMode === 'local' && sessionState === 'active') {
@@ -1020,8 +1104,14 @@ api.onSkillsChanged(renderSkills);
 api.onOverlayToggleMute(() => {
   muted = !muted;
   if (currentMode === 'local' && sessionState === 'active') {
-    if (muted) void api.stopVoice();
-    else void api.startVoice();
+    if (muted) {
+      tinyAsr.stop();
+      void api.stopVoice();
+    } else if (voiceEngineMode === 'tinyasr' && tinyAsrAvailable) {
+      void api.startVoice().then(() => syncTinyAsrMic());
+    } else {
+      void api.startVoice();
+    }
   }
   updateMuteUi();
 });
@@ -1030,6 +1120,21 @@ api.onOverlayToggleMute(() => {
 void (async () => {
   currentMode = await api.getMode();
   modeSelect.value = currentMode;
+  const [tinySt, vSettings] = await Promise.all([api.getTinyAsrStatus(), api.getVoiceSettings()]);
+  tinyAsrAvailable = tinySt.available;
+  voiceEngineMode = vSettings.engine;
+  voiceLang = vSettings.lang;
+  voiceEngineSelect.value = voiceEngineMode;
+  voiceLangSelect.value = voiceLang;
+  voiceLangSelect.hidden = voiceEngineMode !== 'tinyasr';
+  if (!tinyAsrAvailable) {
+    const opt = voiceEngineSelect.querySelector<HTMLOptionElement>('option[value="tinyasr"]');
+    if (opt) {
+      opt.textContent = 'Voice: TinyASR (Not installed)';
+      opt.disabled = true;
+    }
+  }
+  await tinyAsr.setLanguage(voiceLang);
   await refreshAuth();
   await refreshSources();
   updateControlUi(await api.getControlEnabled());

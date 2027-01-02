@@ -176,6 +176,30 @@
             </div>
             <input type="checkbox" id="chkSpeakReplies" class="switch" checked />
           </label>
+          <div class="setting-row">
+            <div>
+              <strong>Voice engine</strong>
+              <span class="s-sub" id="tinyAsrStatusText">TinyASR runs on-device (cached from PC Hub).</span>
+            </div>
+            <select id="selVoiceEngine" class="setting-select" aria-label="Voice recognition engine">
+              <option value="tinyasr">TinyASR</option>
+              <option value="browser">Browser</option>
+            </select>
+          </div>
+          <div class="setting-row">
+            <div>
+              <strong>Voice language</strong>
+              <span class="s-sub">Choose Hinglish (hi) for mixed Hindi + English.</span>
+            </div>
+            <select id="selVoiceLang" class="setting-select" aria-label="Voice recognition language">
+              <option value="hi">Hinglish (hi)</option>
+              <option value="en-US">English</option>
+              <option value="hi-Deva">Hindi (Deva)</option>
+              <option value="mr">Marathi</option>
+              <option value="ur">Urdu</option>
+              <option value="auto">Auto-detect</option>
+            </select>
+          </div>
         </div>
         <div class="perm-row">
           <button class="btn ghost small" id="btnPermMic">Mic (<span id="permMicState">?</span>)</button>

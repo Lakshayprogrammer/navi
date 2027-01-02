@@ -1,4 +1,5 @@
 import { inferMoodFromText, NaviMascot } from './mascot.js';
+import { TinyAsrClient, type TinyAsrLang } from './tinyasr.js';
 
 interface LogEntry {
   id: number;
@@ -39,6 +40,8 @@ interface MobileSettings {
   notifications: boolean;
   miniMascot: boolean;
   speak: boolean;
+  voiceEngine: 'tinyasr' | 'browser';
+  voiceLang: TinyAsrLang;
   miniRight?: number;
   miniBottom?: number;
 }
@@ -51,11 +54,14 @@ function loadSettings(): MobileSettings {
     notifications: false,
     miniMascot: true,
     speak: localStorage.getItem(SPEAK_KEY) !== '0',
+    voiceEngine: 'tinyasr',
+    voiceLang: 'hi',
   };
   try {
     const raw = localStorage.getItem(SETTINGS_KEY);
     if (!raw) return defaults;
     const parsed = JSON.parse(raw) as Partial<MobileSettings>;
+    const validLangs: TinyAsrLang[] = ['hi', 'en-US', 'hi-Deva', 'mr', 'ur', 'auto'];
     return {
       liveTalk: Boolean(parsed.liveTalk),
       wakeWord: Boolean(parsed.wakeWord),
@@ -63,6 +69,8 @@ function loadSettings(): MobileSettings {
       notifications: Boolean(parsed.notifications),
       miniMascot: typeof parsed.miniMascot === 'boolean' ? parsed.miniMascot : true,
       speak: typeof parsed.speak === 'boolean' ? parsed.speak : defaults.speak,
+      voiceEngine: parsed.voiceEngine === 'browser' ? 'browser' : 'tinyasr',
+      voiceLang: parsed.voiceLang && validLangs.includes(parsed.voiceLang) ? parsed.voiceLang : 'hi',
       miniRight: typeof parsed.miniRight === 'number' ? parsed.miniRight : undefined,
       miniBottom: typeof parsed.miniBottom === 'number' ? parsed.miniBottom : undefined,
     };
@@ -208,6 +216,9 @@ const chkBgMode = $<HTMLInputElement>('chkBgMode');
 const chkNotifications = $<HTMLInputElement>('chkNotifications');
 const chkMiniMascot = $<HTMLInputElement>('chkMiniMascot');
 const chkSpeakReplies = $<HTMLInputElement>('chkSpeakReplies');
+const selVoiceEngine = $<HTMLSelectElement>('selVoiceEngine');
+const selVoiceLang = $<HTMLSelectElement>('selVoiceLang');
+const tinyAsrStatusText = $('tinyAsrStatusText');
 const btnPermMic = $<HTMLButtonElement>('btnPermMic');
 const btnPermCam = $<HTMLButtonElement>('btnPermCam');
 const permMicState = $('permMicState');
@@ -299,14 +310,17 @@ function speak(text: string): void {
     utter.rate = 1.02;
     utter.onstart = () => {
       ttsSpeaking = true;
+      mobileTinyAsr?.setPaused(true);
       setAllMoods('speaking');
     };
     utter.onend = () => {
       ttsSpeaking = false;
+      mobileTinyAsr?.setPaused(false);
       setAllMoods(settings.wakeWord || state.sessionState === 'active' ? 'listening' : 'idle');
     };
     utter.onerror = () => {
       ttsSpeaking = false;
+      mobileTinyAsr?.setPaused(false);
     };
     window.speechSynthesis.speak(utter);
   } catch {
@@ -1187,6 +1201,63 @@ let wakeActive = false;
 let wakeAwaitingCmdUntil = 0;
 let wakeRestartTimer: number | null = null;
 let wakeLockSentinel: { release: () => Promise<void> } | null = null;
+let mobileTinyAsr: TinyAsrClient | null = null;
+
+function ensureMobileTinyAsr(): TinyAsrClient | null {
+  const base = effectiveHubBase();
+  if (!base || settings.voiceEngine !== 'tinyasr') return null;
+  const targetUrl = `${base}/tinyasr/`;
+  if (!mobileTinyAsr) {
+    mobileTinyAsr = new TinyAsrClient({
+      baseUrl: targetUrl,
+      lang: settings.voiceLang,
+      bypassWake: settings.liveTalk,
+      callbacks: {
+        onStatus: (status, detail) => {
+          tinyAsrStatusText.textContent = detail ?? `TinyASR ${status}`;
+          if (status === 'listening') {
+            btnVoice.classList.add('listening');
+            setAllMoods('listening');
+          } else if (status === 'idle') {
+            btnVoice.classList.remove('listening');
+          } else if (status === 'error') {
+            btnVoice.classList.remove('listening');
+            setAllMoods('error', 2000);
+          }
+        },
+        onWakeState: (awake, seconds) => {
+          if (awake) {
+            playWakeChime();
+            setAllMoods('listening', (seconds ?? 5) * 1000, 'idle');
+            localLog('info', '[Hello Navi]', `Listening for ${seconds ?? 5}s…`);
+          }
+        },
+        onHearing: (partial) => {
+          connText.textContent = `Hearing: ${partial.slice(0, 38)}`;
+        },
+        onCommand: (text, meta) => {
+          if (meta.wakeOnly) {
+            speak('Yes?');
+            return;
+          }
+          if (/\b(?:bye\s+navi|stop\s+listening|go\s+to\s+sleep|sleep\s+navi)\b/i.test(text)) {
+            settings.liveTalk = false;
+            chkLiveTalk.checked = false;
+            saveSettings();
+            speak('Okay, pausing live talk.');
+            if (!settings.wakeWord) stopWakeWord();
+            return;
+          }
+          setAllMoods('acting', 1600, settings.liveTalk || settings.wakeWord ? 'listening' : 'idle');
+          void sendCommand({ text });
+        },
+      },
+    });
+  } else {
+    mobileTinyAsr.setBypassWake(settings.liveTalk);
+  }
+  return mobileTinyAsr;
+}
 
 function playWakeChime(): void {
   try {
@@ -1240,10 +1311,33 @@ function stopWakeWord(): void {
   wakeActive = false;
   try { wakeRec?.stop(); } catch {}
   wakeRec = null;
+  mobileTinyAsr?.stop();
   updateWakeUi();
 }
 
 function startWakeWord(): void {
+  if (!settings.wakeWord && !settings.liveTalk) {
+    updateWakeUi();
+    return;
+  }
+  // Prefer on-device TinyASR when enabled and Desktop Hub serves models
+  if (settings.voiceEngine === 'tinyasr' && effectiveHubBase()) {
+    const client = ensureMobileTinyAsr();
+    if (client && !client.isRunning()) {
+      wakeActive = true;
+      void client.start().catch(() => {
+        wakeActive = false;
+        tinyAsrStatusText.textContent = 'TinyASR unavailable — using browser speech.';
+        startBrowserWakeWord();
+      });
+      updateWakeUi();
+      return;
+    }
+  }
+  startBrowserWakeWord();
+}
+
+function startBrowserWakeWord(): void {
   if ((!settings.wakeWord && !settings.liveTalk) || !SpeechRecImpl || wakeActive) {
     updateWakeUi();
     return;
@@ -1423,6 +1517,9 @@ function applySettingsUi(): void {
   chkNotifications.checked = settings.notifications;
   chkMiniMascot.checked = settings.miniMascot;
   chkSpeakReplies.checked = settings.speak;
+  selVoiceEngine.value = settings.voiceEngine;
+  selVoiceLang.value = settings.voiceLang;
+  selVoiceLang.hidden = settings.voiceEngine !== 'tinyasr';
   speakEnabled = settings.speak;
   updateSpeakButton();
   miniMascotDock.hidden = !settings.miniMascot;
@@ -1508,6 +1605,22 @@ chkSpeakReplies.addEventListener('change', () => {
   if (isConnectedToDesktop()) {
     void sendCommand({ action: speakEnabled ? 'speak_unmute' : 'speak_mute' });
   }
+});
+
+selVoiceEngine.addEventListener('change', () => {
+  settings.voiceEngine = selVoiceEngine.value === 'browser' ? 'browser' : 'tinyasr';
+  selVoiceLang.hidden = settings.voiceEngine !== 'tinyasr';
+  saveSettings();
+  if (settings.wakeWord || settings.liveTalk) {
+    stopWakeWord();
+    startWakeWord();
+  }
+});
+
+selVoiceLang.addEventListener('change', () => {
+  settings.voiceLang = selVoiceLang.value as TinyAsrLang;
+  saveSettings();
+  void mobileTinyAsr?.setLanguage(settings.voiceLang);
 });
 
 btnPermMic.addEventListener('click', () => void requestMediaPermission('audio'));

@@ -117,6 +117,23 @@ export interface TunnelStatusInfo {
 
 export type BrainProvider = 'nvidia' | 'omniroute' | 'ollama' | 'gemini' | 'groq' | 'openrouter' | 'openai' | 'custom';
 
+export type VoiceEngineMode = 'tinyasr' | 'windows';
+export type TinyAsrLang = 'hi' | 'en-US' | 'hi-Deva' | 'mr' | 'ur' | 'auto';
+
+export interface VoiceSettingsInfo {
+  engine: VoiceEngineMode;
+  lang: TinyAsrLang;
+}
+
+export interface TinyAsrStatusInfo {
+  available: boolean;
+  dir: string;
+  wasmFiles: string[];
+  models: string[];
+  hasVad: boolean;
+  hasLid: boolean;
+}
+
 export interface BrainConfigInfo {
   enabled: boolean;
   provider: BrainProvider;
@@ -214,6 +231,13 @@ export interface NaviApi {
   startVoice: () => Promise<boolean>;
   stopVoice: () => Promise<void>;
   setSpeakEnabled: (enabled: boolean) => Promise<boolean>;
+  getVoiceSettings: () => Promise<VoiceSettingsInfo>;
+  setVoiceSettings: (patch: Partial<VoiceSettingsInfo>) => Promise<VoiceSettingsInfo>;
+  getTinyAsrStatus: () => Promise<TinyAsrStatusInfo>;
+  readTinyAsrAsset: (relPath: string) => Promise<ArrayBuffer>;
+  submitVoiceTranscript: (text: string, meta?: { engine?: string; lang?: string; wake?: boolean }) => Promise<{ ok: boolean; message?: string }>;
+  notifyVoiceWake: (awake: boolean, seconds?: number) => void;
+  notifyVoiceHearing: (partial: string) => void;
   sendFollowUp: (text: string) => Promise<{ ok: boolean; message?: string }>;
   sendOffer: (req: SignalingOfferRequest) => Promise<SignalingAnswer>;
   startProtocol: (req: { sessionId: string; task: string; ink: boolean; sourceId: string }) => Promise<void>;
@@ -244,6 +268,7 @@ export interface NaviApi {
   onRemoteStart: (cb: (task: string) => void) => () => void;
   onSetMuted: (cb: (muted: boolean) => void) => () => void;
   onSpeakChanged: (cb: (enabled: boolean) => void) => () => void;
+  onSpeakActive: (cb: (speaking: boolean) => void) => () => void;
   onVoiceStatus: (cb: (info: { status: 'idle' | 'listening' | 'error'; detail?: string }) => void) => () => void;
   onDevicesChanged: (cb: (devices: ConnectedDevice[]) => void) => () => void;
   onTunnelChanged: (cb: (info: TunnelStatusInfo) => void) => () => void;

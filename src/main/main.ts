@@ -37,7 +37,11 @@ import type {
   RemoteCommandPayload,
   SessionState,
   SignalingOfferRequest,
+  TinyAsrLang,
+  TinyAsrStatusInfo,
   TunnelStatusInfo,
+  VoiceEngineMode,
+  VoiceSettingsInfo,
 } from './types';
 
 interface ProtocolHostInstance {
@@ -76,6 +80,58 @@ let voiceEngine: WindowsVoiceEngine;
 let naviHub: NaviHub;
 const tunnelManager = new TunnelManager();
 let assistantMode: 'local' | 'skydive' = 'local';
+
+const TINYASR_ALLOWED_WASM = new Set(['tinyasr.wasm', 'tinyasr-relaxed.wasm']);
+const TINYASR_ALLOWED_MODELS = new Set(['silero_vad.onnx', 'tinylid.bin', 'en.tzf', 'hi-mr-ur.tzf']);
+const VALID_VOICE_LANGS = new Set<TinyAsrLang>(['hi', 'en-US', 'hi-Deva', 'mr', 'ur', 'auto']);
+
+let voiceSettings: VoiceSettingsInfo = { engine: 'tinyasr', lang: 'hi' };
+
+function getTinyAsrDir(): string {
+  return path.join(app.getPath('userData'), 'tinyasr');
+}
+
+function getTinyAsrStatus(): TinyAsrStatusInfo {
+  const dir = getTinyAsrDir();
+  const wasmFiles = Array.from(TINYASR_ALLOWED_WASM).filter((f) => fs.existsSync(path.join(dir, 'wasm', f)));
+  const models = Array.from(TINYASR_ALLOWED_MODELS).filter((f) => fs.existsSync(path.join(dir, 'models', f)));
+  const hasVad = models.includes('silero_vad.onnx');
+  const hasLid = models.includes('tinylid.bin');
+  return {
+    available: wasmFiles.length > 0 && hasVad && (models.includes('hi-mr-ur.tzf') || models.includes('en.tzf')),
+    dir,
+    wasmFiles,
+    models,
+    hasVad,
+    hasLid,
+  };
+}
+
+function loadVoiceSettings(): VoiceSettingsInfo {
+  const st = getTinyAsrStatus();
+  const fallback: VoiceSettingsInfo = { engine: st.available ? 'tinyasr' : 'windows', lang: 'hi' };
+  const file = path.join(app.getPath('userData'), 'navi-voice.json');
+  try {
+    if (!fs.existsSync(file)) return fallback;
+    const raw = JSON.parse(fs.readFileSync(file, 'utf8')) as Partial<VoiceSettingsInfo>;
+    const engine: VoiceEngineMode =
+      raw.engine === 'windows' ? 'windows' : st.available ? 'tinyasr' : 'windows';
+    const lang: TinyAsrLang = raw.lang && VALID_VOICE_LANGS.has(raw.lang) ? raw.lang : 'hi';
+    return { engine, lang };
+  } catch {
+    return fallback;
+  }
+}
+
+function saveVoiceSettings(next: VoiceSettingsInfo): void {
+  voiceSettings = next;
+  const file = path.join(app.getPath('userData'), 'navi-voice.json');
+  try {
+    fs.writeFileSync(file, JSON.stringify(next, null, 2), 'utf8');
+  } catch {
+    // ignore save error
+  }
+}
 
 async function buildTunnelInfo(raw: TunnelStatus): Promise<TunnelStatusInfo> {
   if (!raw.url) {
@@ -227,11 +283,19 @@ async function runDiagnostics(): Promise<DiagnosticsReport> {
   });
 
   // 7. Voice engine check
+  const tinyStatus = getTinyAsrStatus();
   checks.push({
     id: 'voice',
     label: 'Voice Engine',
-    status: voiceEngine.isListening() ? 'ok' : 'warn',
-    summary: voiceEngine.isListening() ? 'Offline Speech Recognition active' : 'Standby (click Start Navi)',
+    status: !micMuted && (voiceSettings.engine === 'tinyasr' ? tinyStatus.available : voiceEngine.isListening()) ? 'ok' : 'warn',
+    summary:
+      voiceSettings.engine === 'tinyasr'
+        ? tinyStatus.available
+          ? `TinyASR On-Device ready (${voiceSettings.lang}, ${tinyStatus.models.length} models)`
+          : 'TinyASR files missing — using Windows Speech'
+        : voiceEngine.isListening()
+          ? 'Windows Speech Recognition active'
+          : 'Standby (click Start Navi)',
   });
 
   const hasError = checks.some((c) => c.status === 'error') || logSummary.findings.some((f) => f.severity === 'error');
@@ -351,7 +415,7 @@ async function handleRemoteCommand(cmd: RemoteCommandPayload): Promise<{ ok: boo
         return { ok: true, message: 'Muted' };
       case 'unmute':
         micMuted = false;
-        if (assistantMode === 'local' && sessionState === 'active') {
+        if (assistantMode === 'local' && sessionState === 'active' && voiceSettings.engine === 'windows') {
           void voiceEngine?.startListening();
         }
         mainWindow?.webContents.send('event:setMuted', false);
@@ -698,9 +762,73 @@ function registerIpc(): void {
     return handleRemoteCommand({ source: 'desktop', text: String(text ?? '').trim() });
   });
 
-  // Offline Windows voice recognition & TTS controls
+  // Voice recognition & TTS controls (TinyASR on-device WASM + Windows Speech fallback)
+  ipcMain.handle('voice:getSettings', () => voiceSettings);
+  ipcMain.handle('voice:setSettings', async (_event, patch: Partial<VoiceSettingsInfo>) => {
+    const st = getTinyAsrStatus();
+    const nextEngine: VoiceEngineMode =
+      patch.engine === 'windows'
+        ? 'windows'
+        : patch.engine === 'tinyasr' && st.available
+          ? 'tinyasr'
+          : voiceSettings.engine;
+    const nextLang: TinyAsrLang =
+      patch.lang && VALID_VOICE_LANGS.has(patch.lang) ? patch.lang : voiceSettings.lang;
+    const changedEngine = nextEngine !== voiceSettings.engine;
+    saveVoiceSettings({ engine: nextEngine, lang: nextLang });
+    if (changedEngine) {
+      if (nextEngine === 'tinyasr') {
+        voiceEngine.stopListening();
+        emitLog('info', 'Switched voice engine to TinyASR (on-device)', `Language: ${nextLang}`);
+      } else if (!micMuted && assistantMode === 'local' && sessionState === 'active') {
+        await voiceEngine.startListening();
+        emitLog('info', 'Switched voice engine to Windows Speech');
+      }
+    }
+    return voiceSettings;
+  });
+  ipcMain.handle('tinyasr:status', () => getTinyAsrStatus());
+  ipcMain.handle('tinyasr:readAsset', async (_event, relPath: string) => {
+    const clean = String(relPath ?? '').replace(/\\/g, '/').replace(/^\/+/, '');
+    const m = /^(wasm|models)\/([A-Za-z0-9._-]+)$/.exec(clean);
+    if (!m) throw new Error('Invalid TinyASR asset path');
+    const [, folder, name] = m;
+    const allowed = folder === 'wasm' ? TINYASR_ALLOWED_WASM.has(name) : TINYASR_ALLOWED_MODELS.has(name);
+    if (!allowed) throw new Error('TinyASR asset not allowed');
+    const full = path.join(getTinyAsrDir(), folder, name);
+    if (!fs.existsSync(full)) throw new Error(`TinyASR asset missing: ${name}`);
+    const buf = await fs.promises.readFile(full);
+    return buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength);
+  });
+  ipcMain.on('voice:wake', (_event, awake: boolean, seconds?: number) => {
+    if (awake) {
+      pushOverlayState({ visible: true, label: `Awake — Listening (${seconds ?? 5}s)…`, labelTs: Date.now() });
+      naviHub?.broadcast({ type: 'hearing', text: `Listening (${seconds ?? 5}s)…` });
+    } else {
+      pushOverlayState({ visible: true, label: 'Say "Hello Navi"', labelTs: Date.now() });
+    }
+  });
+  ipcMain.on('voice:hearing', (_event, partial: string) => {
+    if (!partial) return;
+    pushOverlayState({ visible: true, label: `Hearing: ${partial}`, labelTs: Date.now() });
+    naviHub?.broadcast({ type: 'hearing', text: partial });
+  });
+  ipcMain.handle('voice:transcript', async (_event, text: string, meta?: { engine?: string; lang?: string; wake?: boolean }) => {
+    const clean = String(text ?? '').trim();
+    if (!clean) return { ok: false, message: 'Empty transcript' };
+    const tag = meta?.engine === 'tinyasr' ? `[TinyASR · ${meta.lang ?? voiceSettings.lang}]` : '[Voice]';
+    emitLog('info', `${tag} "${clean}"`);
+    pushOverlayState({ label: `Heard: ${clean}`, labelTs: Date.now() });
+    return localAssistant.run(clean, 'desktop');
+  });
   ipcMain.handle('voice:start', async () => {
     micMuted = false;
+    if (voiceSettings.engine === 'tinyasr' && getTinyAsrStatus().available) {
+      voiceEngine.stopListening();
+      pushOverlayState({ muted: false });
+      broadcastHubState();
+      return true;
+    }
     const ok = await voiceEngine.startListening();
     pushOverlayState({ muted: !ok });
     broadcastHubState();
@@ -736,16 +864,23 @@ function registerIpc(): void {
     emitLog('info', 'Navi Local session active (no sign-in required)', 'Speak into your mic or type a command (try "help", "hello", or "open navi folder").');
 
     if (!micMuted) {
-      const ok = await voiceEngine.startListening();
-      if (ok) {
-        emitLog('info', 'Offline voice listening ON (Windows Speech)');
+      if (voiceSettings.engine === 'tinyasr' && getTinyAsrStatus().available) {
+        voiceEngine.stopListening();
+        emitLog('info', `On-device TinyASR listening ON (${voiceSettings.lang})`, 'Zero audio leaves your PC.');
+      } else {
+        const ok = await voiceEngine.startListening();
+        if (ok) {
+          emitLog('info', 'Offline voice listening ON (Windows Speech)');
+        }
       }
     }
 
     if (req.task?.trim()) {
       await localAssistant.run(req.task.trim(), 'desktop');
     } else {
+      mainWindow?.webContents.send('event:speakActive', true);
       await voiceEngine.speak('Hi, I am Navi. I am listening.');
+      setTimeout(() => mainWindow?.webContents.send('event:speakActive', false), 2200);
     }
   });
 
@@ -880,6 +1015,8 @@ app.whenReady().then(() => {
     },
   });
 
+  voiceSettings = loadVoiceSettings();
+
   logStore = new LogStore(app.getPath('userData'));
   skillStore = new SkillStore(path.join(app.getPath('userData'), 'navi-skills.json'));
   naviBrain = new NaviBrain(app.getPath('userData'), {
@@ -952,7 +1089,10 @@ app.whenReady().then(() => {
       }
     },
     onReply: (text) => {
+      mainWindow?.webContents.send('event:speakActive', true);
       void voiceEngine?.speak(text);
+      const estMs = Math.min(8000, Math.max(1200, text.length * 60));
+      setTimeout(() => mainWindow?.webContents.send('event:speakActive', false), estMs);
       naviHub?.broadcast({ type: 'reply', text });
     },
     onInterrupt: () => {
@@ -967,40 +1107,45 @@ app.whenReady().then(() => {
     onSkillsChanged: syncSkillsEverywhere,
     onLog: emitLog,
     getStatusSummary: () =>
-      `Mode: ${assistantMode} | State: ${sessionState} | Voice: ${voiceEngine.isListening() ? 'LISTENING' : 'OFF'} | Vision: ${naviBrain.getConfig().visionEnabled ? 'ON' : 'OFF'} | Tasks: ${skillStore.list().length} | Control: ${desktopAdapter.isControlEnabled() ? 'ON' : 'GUIDE/RO'}`,
+      `Mode: ${assistantMode} | State: ${sessionState} | Voice: ${micMuted ? 'MUTED' : voiceSettings.engine === 'tinyasr' ? `TinyASR (${voiceSettings.lang})` : voiceEngine.isListening() ? 'Windows Speech' : 'OFF'} | Vision: ${naviBrain.getConfig().visionEnabled ? 'ON' : 'OFF'} | Tasks: ${skillStore.list().length} | Control: ${desktopAdapter.isControlEnabled() ? 'ON' : 'GUIDE/RO'}`,
     isGuideOnly: () => !desktopAdapter.isControlEnabled(),
   });
 
   const hubCredsPath = path.join(app.getPath('userData'), 'navi-hub.bin');
-  naviHub = new NaviHub(path.join(__dirname, '..', 'mobile'), {
-    getSnapshot: () => ({
-      sessionState,
-      muted: micMuted,
-      speakEnabled: voiceEngine?.isSpeakEnabled() ?? true,
-      controlEnabled: desktopAdapter.isControlEnabled(),
-      signedIn: authManager.getStatus().signedIn,
-      previewDataUrl: latestPreviewDataUrl,
-      skills: skillStore.list(),
-      logs: logStore ? logStore.list(80) : [],
-    }),
-    onRemoteCommand: handleRemoteCommand,
-    onDevicesChanged: (devices) => {
-      mainWindow?.webContents.send('event:devices', devices);
+  naviHub = new NaviHub(
+    path.join(__dirname, '..', 'mobile'),
+    {
+      getSnapshot: () => ({
+        sessionState,
+        muted: micMuted,
+        speakEnabled: voiceEngine?.isSpeakEnabled() ?? true,
+        controlEnabled: desktopAdapter.isControlEnabled(),
+        signedIn: authManager.getStatus().signedIn,
+        previewDataUrl: latestPreviewDataUrl,
+        skills: skillStore.list(),
+        logs: logStore ? logStore.list(80) : [],
+      }),
+      onRemoteCommand: handleRemoteCommand,
+      onDevicesChanged: (devices) => {
+        mainWindow?.webContents.send('event:devices', devices);
+      },
+      onLog: emitLog,
+      loadCredentials: () => {
+        try {
+          if (!fs.existsSync(hubCredsPath) || !safeStorage.isEncryptionAvailable()) return null;
+          return JSON.parse(safeStorage.decryptString(fs.readFileSync(hubCredsPath))) as { token: string; pin: string };
+        } catch {
+          return null;
+        }
+      },
+      saveCredentials: (creds) => {
+        if (!safeStorage.isEncryptionAvailable()) return;
+        fs.writeFileSync(hubCredsPath, safeStorage.encryptString(JSON.stringify(creds)));
+      },
     },
-    onLog: emitLog,
-    loadCredentials: () => {
-      try {
-        if (!fs.existsSync(hubCredsPath) || !safeStorage.isEncryptionAvailable()) return null;
-        return JSON.parse(safeStorage.decryptString(fs.readFileSync(hubCredsPath))) as { token: string; pin: string };
-      } catch {
-        return null;
-      }
-    },
-    saveCredentials: (creds) => {
-      if (!safeStorage.isEncryptionAvailable()) return;
-      fs.writeFileSync(hubCredsPath, safeStorage.encryptString(JSON.stringify(creds)));
-    },
-  });
+    3780,
+    getTinyAsrDir(),
+  );
 
   registerIpc();
   createMainWindow();

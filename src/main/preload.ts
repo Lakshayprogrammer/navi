@@ -19,7 +19,9 @@ import type {
   SessionState,
   SignalingAnswer,
   SignalingOfferRequest,
+  TinyAsrStatusInfo,
   TunnelStatusInfo,
+  VoiceSettingsInfo,
 } from './types';
 
 function subscribe<T>(channel: string, cb: (payload: T) => void): () => void {
@@ -71,6 +73,15 @@ const naviApi = {
   startVoice: (): Promise<boolean> => ipcRenderer.invoke('voice:start'),
   stopVoice: (): Promise<void> => ipcRenderer.invoke('voice:stop'),
   setSpeakEnabled: (enabled: boolean): Promise<boolean> => ipcRenderer.invoke('voice:setSpeak', enabled),
+  getVoiceSettings: (): Promise<VoiceSettingsInfo> => ipcRenderer.invoke('voice:getSettings'),
+  setVoiceSettings: (patch: Partial<VoiceSettingsInfo>): Promise<VoiceSettingsInfo> =>
+    ipcRenderer.invoke('voice:setSettings', patch),
+  getTinyAsrStatus: (): Promise<TinyAsrStatusInfo> => ipcRenderer.invoke('tinyasr:status'),
+  readTinyAsrAsset: (relPath: string): Promise<ArrayBuffer> => ipcRenderer.invoke('tinyasr:readAsset', relPath),
+  submitVoiceTranscript: (text: string, meta?: { engine?: string; lang?: string; wake?: boolean }): Promise<{ ok: boolean; message?: string }> =>
+    ipcRenderer.invoke('voice:transcript', text, meta),
+  notifyVoiceWake: (awake: boolean, seconds?: number): void => ipcRenderer.send('voice:wake', awake, seconds),
+  notifyVoiceHearing: (partial: string): void => ipcRenderer.send('voice:hearing', partial),
   sendFollowUp: (text: string): Promise<{ ok: boolean; message?: string }> => ipcRenderer.invoke('command:send', text),
 
   // Signaling & protocol bridge
@@ -109,6 +120,7 @@ const naviApi = {
   onRemoteStart: (cb: (task: string) => void) => subscribe<string>('event:remoteStart', cb),
   onSetMuted: (cb: (muted: boolean) => void) => subscribe<boolean>('event:setMuted', cb),
   onSpeakChanged: (cb: (enabled: boolean) => void) => subscribe<boolean>('event:speakChanged', cb),
+  onSpeakActive: (cb: (speaking: boolean) => void) => subscribe<boolean>('event:speakActive', cb),
   onVoiceStatus: (cb: (info: { status: 'idle' | 'listening' | 'error'; detail?: string }) => void) =>
     subscribe('event:voiceStatus', cb),
   onDevicesChanged: (cb: (devices: ConnectedDevice[]) => void) => subscribe<ConnectedDevice[]>('event:devices', cb),
